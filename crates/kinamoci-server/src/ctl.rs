@@ -47,10 +47,17 @@ enum Connected {
     Failed(String),
 }
 
+fn is_not_running(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+    )
+}
+
 fn connect(pipe: &str) -> Connected {
     match PipeStream::connect_to(pipe, IO_TIMEOUT) {
         Ok(stream) => Connected::Client(ControlClient::new(stream)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Connected::NotRunning,
+        Err(e) if is_not_running(&e) => Connected::NotRunning,
         Err(e) => Connected::Failed(format!("cannot connect: {e}")),
     }
 }
@@ -181,7 +188,7 @@ fn stop(pipe: &str, wait: Duration) -> i32 {
     loop {
         let pipe_gone = matches!(
             PipeStream::connect_to(pipe, Duration::from_millis(100)),
-            Err(ref e) if e.kind() == std::io::ErrorKind::NotFound
+            Err(ref e) if is_not_running(e)
         );
         if pipe_gone && !is_running(&name) {
             println!("stopped");

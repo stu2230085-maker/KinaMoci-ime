@@ -14,13 +14,43 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
+fn default_data_dir() -> std::path::PathBuf {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+        .unwrap_or_default();
+    let mut candidates = vec![exe_dir.join("..").join("data"), exe_dir.join("data")];
+    #[cfg(unix)]
+    {
+        candidates.push(
+            exe_dir
+                .join("..")
+                .join("share")
+                .join("kinamoci")
+                .join("data"),
+        );
+        if let Some(user_data) = kinamoci_ipc::settings::data_dir() {
+            candidates.push(user_data.join("data"));
+        }
+        candidates.push(std::path::PathBuf::from("/usr/local/share/kinamoci/data"));
+        candidates.push(std::path::PathBuf::from("/usr/share/kinamoci/data"));
+    }
+    for dir in &candidates {
+        if dir.is_dir() {
+            return dir.clone();
+        }
+    }
+    exe_dir.join("data")
+}
+
+#[cfg(any(windows, unix))]
 fn main() {
     use std::sync::Arc;
     use std::time::Duration;
 
     use kinamoci_server::log;
-    use kinamoci_server::pipe::{PipeError, run, run_ime};
+    use kinamoci_server::pipe::{PipeError, run, run_ime, wake_pipes};
     use kinamoci_server::single::{self, Acquire};
     use kinamoci_server::state::ServerState;
 
@@ -59,8 +89,8 @@ fn main() {
             }
         },
     };
-    // ユーザーごとに 1 つだけ: **辞書もパイプも触る前に**、名前付きミューテックスで絞る。
-    // 2 つが同時に起動したとき、片方が管理用パイプを、もう片方が IME 用パイプを取って、両方とも終了するのを防ぐ。
+    // ユーザーごとに 1 つだけ: **辞書もパイプも触る前に**、排他ロックで絞る。
+    // 2 つが同時に起動したとき、片方が管理用を、もう片方が IME 用を取って、両方とも終了するのを防ぐ。
     // 取れなかった側は、何もせずに終了する。この値は、終了するまで持っておく(`_single`)
     let _single = match single::acquire(&single::mutex_name_for(&pipe_path)) {
         Ok(Acquire::Acquired(guard)) => Some(guard),
@@ -70,26 +100,14 @@ fn main() {
             return;
         }
         Err(e) => {
-            // ミューテックスを作れなくても、止まらない(パイプの「最初のインスタンス」が、2 つ目を断る)
-            log!("cannot create the single-instance mutex: {e}; continuing without it");
+            // ロックを作れなくても、止まらない(待ち受け側が 2 つ目を断る)
+            log!("cannot create the single-instance lock: {e}; continuing without it");
             None
         }
     };
-    // 辞書の場所: --data-dir、なければ、実行ファイルの隣の ..\data、なければ data
     let data_dir = value_of("--data-dir")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            let exe_dir = std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
-                .unwrap_or_default();
-            let shared = exe_dir.join("..").join("data");
-            if shared.is_dir() {
-                shared
-            } else {
-                exe_dir.join("data")
-            }
-        });
+        .unwrap_or_else(default_data_dir);
     log!(
         "starting: version={version} pid={} pipe={pipe_path} ime-pipe={ime_pipe_path} settings={settings_path:?} data={}",
         std::process::id(),
@@ -132,19 +150,14 @@ fn main() {
         }
     });
 
-    // IME 用パイプは、別のスレッドで待ち受ける。止まったら(失敗したら)、サーバー全体を止める
+    // IME 用パイプ/ソケットは、別のスレッドで待ち受ける。止まったら(失敗したら)、サーバー全体を止める
     let ime_state = Arc::clone(&state);
     std::thread::spawn(move || {
         if let Err(e) = run_ime(&ime_pipe_path, Arc::clone(&ime_state)) {
             log!("IME pipe server failed: {e}");
             ime_state.request_shutdown();
-            // 管理用パイプの待ち受けを起こして、終了させる
-            for path in ime_state.pipe_paths() {
-                let _ = std::fs::OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .open(&path);
-            }
+            // 管理用パイプ/ソケットの待ち受けを起こして、終了させる
+            wake_pipes(&ime_state.pipe_paths());
         }
     });
 
@@ -167,8 +180,8 @@ fn main() {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 fn main() {
-    eprintln!("kinamoci-server は、Windows でだけ動きます");
+    eprintln!("kinamoci-server は、この OS にまだ対応していません");
     std::process::exit(1);
 }

@@ -20,15 +20,44 @@ pub struct AppModeRule {
 
 /// 直接入力で始めるアプリ(組み込み)。ターミナルと、コードエディター。ほかは、ひらがな。
 const BUILTIN_DIRECT: &[&str] = &[
-    // ターミナル
+    // Windows ターミナル
     "exe:windowsterminal",
     "exe:cmd",
     "exe:powershell",
     "exe:pwsh",
     "exe:conhost",
-    // コードエディター
+    // Windows コードエディター
     "exe:code",
     "exe:cursor",
+    // Linux ターミナル
+    "app:gnome-terminal",
+    "app:gnome-terminal-server",
+    "app:org.gnome.terminal",
+    "app:kgx",
+    "app:org.gnome.console",
+    "app:konsole",
+    "app:org.kde.konsole",
+    "app:alacritty",
+    "app:kitty",
+    "app:wezterm",
+    "app:wezterm-gui",
+    "app:foot",
+    "app:ghostty",
+    "app:tilix",
+    "app:terminator",
+    "app:xfce4-terminal",
+    "app:mate-terminal",
+    "app:lxterminal",
+    "app:xterm",
+    "app:urxvt",
+    "app:st",
+    // Linux コードエディター
+    "app:code",
+    "app:code-oss",
+    "app:codium",
+    "app:cursor",
+    "app:zed",
+    "app:zed-editor",
 ];
 
 /// 組み込みの一覧。
@@ -53,6 +82,12 @@ pub fn exe_app_id(file_name: &str) -> String {
     let name = file_name.to_ascii_lowercase();
     let stem = name.strip_suffix(".exe").unwrap_or(&name);
     format!("exe:{stem}")
+}
+
+/// Linux のプログラム名・アプリ ID(`Alacritty`・`org.gnome.Terminal` など)から、アプリの名前(`app:alacritty`)を作る。
+pub fn linux_app_id(program: &str) -> String {
+    let base = program.rsplit('/').next().unwrap_or(program);
+    format!("app:{}", base.to_ascii_lowercase())
 }
 
 #[cfg(test)]
@@ -114,5 +149,20 @@ mod tests {
     fn exe_ids_are_lowercase_without_the_extension() {
         assert_eq!(exe_app_id("WindowsTerminal.EXE"), "exe:windowsterminal");
         assert_eq!(exe_app_id("no-extension"), "exe:no-extension");
+    }
+
+    #[test]
+    fn linux_terminals_and_editors_start_in_direct_mode() {
+        for program in [
+            "alacritty",
+            "/usr/bin/kitty",
+            "org.gnome.Terminal",
+            "konsole",
+            "code",
+            "zed",
+        ] {
+            assert_eq!(builtin(&linux_app_id(program)), Mode::Direct, "{program}");
+        }
+        assert_eq!(builtin(&linux_app_id("firefox")), Mode::Hiragana);
     }
 }

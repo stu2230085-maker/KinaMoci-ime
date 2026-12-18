@@ -265,7 +265,7 @@ impl<T: Read + Write> ControlClient<T> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 impl ControlClient<crate::pipe_stream::PipeStream> {
     /// このユーザーの管理用パイプに、既定の時間切れ(3 秒)でつなぐ。サーバーが動いていなければ、`NotFound`。
     pub fn connect() -> std::io::Result<ControlClient<crate::pipe_stream::PipeStream>> {
