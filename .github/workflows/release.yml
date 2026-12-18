@@ -8,6 +8,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      linux_release_tag:
+        description: "指定すると Linux 向け .tar.zst をこのタグのプレリリースに添付する(例: v0.5.0-linux)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -300,21 +306,37 @@ jobs:
           VERSION: ${{ needs.release-please.outputs.version }}
         run: |
           if [ -n "$VERSION" ]; then
-            scripts/linux/package.sh --fcitx5-build /tmp/fcitx5-build --version "$VERSION"
+            bash scripts/linux/package.sh --fcitx5-build /tmp/fcitx5-build --version "$VERSION"
           else
-            scripts/linux/package.sh --fcitx5-build /tmp/fcitx5-build
+            bash scripts/linux/package.sh --fcitx5-build /tmp/fcitx5-build
           fi
       - name: このリポジトリのワークフローで作られた証明を付ける
-        if: needs.release-please.outputs.release_created == 'true'
+        if: needs.release-please.outputs.release_created == 'true' || inputs.linux_release_tag != ''
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.tar.zst
-      - name: リリースに添付する
+      - name: リリースに添付する(通常リリース)
         if: needs.release-please.outputs.release_created == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release-please.outputs.tag_name }}
         run: gh release upload "$TAG" dist/*.tar.zst dist/*.tar.zst.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+      - name: リリースに添付する(Linux プレリリース)
+        if: github.event_name == 'workflow_dispatch' && inputs.linux_release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.linux_release_tag }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.tar.zst dist/*.tar.zst.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" dist/*.tar.zst dist/*.tar.zst.sha256 \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --title "KinaMoci $TAG (Linux / fcitx5)" \
+              --notes "Linux 向けプレビュー版（\`kinamoci-server\`・\`kinamoci-ctl\`・fcitx5 アドオン）。詳しい手順は \`docs/linux.md\` を参照してください。"
+          fi
       - name: 作ったものを残す(手で実行したとき)
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
