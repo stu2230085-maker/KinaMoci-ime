@@ -37,6 +37,7 @@ pub mod nbest;
 pub mod penalty;
 pub mod predict;
 pub mod rerank;
+pub mod review;
 pub mod romaji;
 pub mod romaji_word;
 pub mod session;

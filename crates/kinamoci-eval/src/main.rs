@@ -21,6 +21,7 @@ mod learn;
 mod memory;
 mod metrics;
 mod predicting;
+mod review_check;
 mod testset;
 mod timing;
 mod typing;
@@ -148,6 +149,19 @@ struct Cli {
     /// 正解に英字がない問題で、英字が出た数(偽の英語)を数える。数だけを出す
     #[arg(long)]
     english_check: bool,
+
+    /// 送る前の誤変換の知らせ(0.6)の印を測る。1 位が正解の文に印が付いた割合(誤報)などを、しきい値ごとに出す。
+    /// 数だけを出す
+    #[arg(long)]
+    review: bool,
+
+    /// `--review` で、1 文に付ける印の数の上限
+    #[arg(long, default_value_t = 1)]
+    review_max_flags: usize,
+
+    /// `--review` で、このしきい値で付けた印を、文ごとに出す(公開のテストセットで調べるときだけ使う)
+    #[arg(long, value_name = "MARGIN")]
+    review_show: Option<f64>,
 
     /// 打ち間違いのテストセット(1 つのファイル)を測る。形と集め方は `docs/typo-eval.md`。
     /// 位置引数のテストセットは、読まない。数だけを出し、打った文字や表記は出さない
@@ -449,6 +463,19 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         );
         run_timing(&cli, &converter, model.as_ref(), &cases);
+        return Ok(());
+    }
+    if cli.review {
+        if let Some(model) = model {
+            let weight = cli.lm_weight.last().copied().unwrap_or(1.0);
+            if !converter.attach_language_model(model, weight) {
+                return Err("言語モデルを使えません".into());
+            }
+        }
+        print!(
+            "{}",
+            review_check::report(&converter, &cases, cli.review_max_flags, cli.review_show)
+        );
         return Ok(());
     }
     if cli.english_check {

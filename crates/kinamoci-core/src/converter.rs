@@ -233,15 +233,17 @@ impl Converter {
             let suffix: String = chars[chars.len() - k..].iter().collect();
             !dict.lookup(&suffix).is_empty()
         });
+        // 打ったキーは、文字で数える(変換から読みに戻すと、かなが入る。バイトで切ると、かなの途中で切れる)
+        let keys: Vec<char> = keys.chars().collect();
         by_reading
             || (3..=keys.len().min(16)).any(|k| {
                 let suffix = &keys[keys.len() - k..];
-                suffix.chars().all(|c| c.is_ascii_lowercase())
+                suffix.iter().all(|c| c.is_ascii_lowercase())
                     && !dict
                         .lookup(
                             &suffix
-                                .chars()
-                                .map(|c| char::from_u32(c as u32 + 0xFEE0).unwrap_or(c))
+                                .iter()
+                                .map(|&c| char::from_u32(c as u32 + 0xFEE0).unwrap_or(c))
                                 .collect::<String>(),
                         )
                         .is_empty()

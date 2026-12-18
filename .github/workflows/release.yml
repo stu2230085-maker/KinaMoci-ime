@@ -165,19 +165,26 @@ jobs:
           $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
           Add-Content -Path dist/SHA256SUMS.txt -Value "$hash  $($setup.Name)" -Encoding ASCII
       - name: このリポジトリのワークフローで作られた証明を付ける
+        id: attest
         if: needs.release-please.outputs.release_created == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/*.zip
             dist/*-setup.exe
+      # 証明の束(sigstore の bundle)も、リリースに添付する。設定画面の更新の確かめが、GitHub に聞かずに、
+      # この束だけで本物かを確かめられるようにする(docs/release.md)。1 つの束が、zip と setup.exe の両方を含む
       - name: リリースに添付する
         if: needs.release-please.outputs.release_created == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release-please.outputs.tag_name }}
-        run: gh release upload "$TAG" dist/*.zip dist/*-setup.exe dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cp "$BUNDLE" "dist/KinaMoci-${TAG#v}.sigstore.json"
+          gh release upload "$TAG" dist/*.zip dist/*-setup.exe dist/SHA256SUMS.txt dist/*.sigstore.json --repo "$GITHUB_REPOSITORY" --clobber
       # マージしたリリース PR の本文にある、説明文の下書き(持ち主が読んで、マージしたもの)を、リリースの説明文にする。
       # 下書きがなければ(印がない)、release-please の説明文のまま、次の手順で関わった人を足す。説明は docs/release.md
       - name: リリースの説明文を、リリース PR の下書きにする
@@ -250,8 +257,13 @@ jobs:
           cd verify
           ls -l
           tr -d '\r' < SHA256SUMS.txt | sha256sum -c -
+          bundle="KinaMoci-${TAG#v}.sigstore.json"
+          [ -s "$bundle" ] || { echo "::error::証明の束($bundle)が添付されていません"; exit 1; }
           for f in *.zip *-setup.exe; do
             gh attestation verify "$f" --repo "$GITHUB_REPOSITORY"
+            # 添付した束だけでも確かめられること(設定画面の更新の確かめと同じ条件: このワークフロー、main から)
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --bundle "$bundle" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-ref refs/heads/main
           done
           cd ..
           body=$(gh release view "$TAG" --json body --jq .body)
@@ -259,7 +271,7 @@ jobs:
           for need in '## 入れ方' 'Code signing policy'; do
             grep -qF "$need" <<<"$body" || { echo "::error::説明文に「$need」がありません"; exit 1; }
           done
-          echo "ハッシュ・来歴・説明文の節: OK"
+          echo "ハッシュ・来歴(添付した束も)・説明文の節: OK"
       - name: 作ったものを残す(手で実行したとき)
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

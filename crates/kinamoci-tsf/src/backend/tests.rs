@@ -42,6 +42,10 @@ struct World {
     start_makes_reachable: bool,
     /// `CreateSession` の結果に入れる、最初のモード
     create_mode: &'static str,
+    /// 最後に作った Session の番号(`CreateSession` のたびに、1 つ増やす)
+    last_session: u64,
+    /// 次に届いた、その `method` の要求に、返すエラー(`method`, `code`)。前から順に使う
+    errors: Vec<(&'static str, &'static str)>,
 }
 
 type Shared = Rc<RefCell<World>>;
@@ -62,6 +66,8 @@ fn new_world() -> Shared {
         can_start: false,
         start_makes_reachable: false,
         create_mode: "hiragana",
+        last_session: 0,
+        errors: Vec::new(),
     }))
 }
 
@@ -84,13 +90,22 @@ impl Write for FakeStream {
         if world.mode != Behavior::Normal {
             return Ok(buf.len());
         }
+        let error = world
+            .errors
+            .iter()
+            .position(|(m, _)| *m == method)
+            .map(|i| world.errors.remove(i).1);
         let result = match method.as_str() {
+            _ if error.is_some() => Value::Null,
             "Hello" => json!({
                 "protocol": world.protocol,
                 "server_version": "test",
                 "engine": "running",
             }),
-            "CreateSession" => json!({"session": 1, "mode": world.create_mode}),
+            "CreateSession" => {
+                world.last_session += 1;
+                json!({"session": world.last_session, "mode": world.create_mode})
+            }
             "TestKey" => json!({"eaten": world.eat}),
             "SendKey" | "Commit" => world
                 .outputs
@@ -98,7 +113,11 @@ impl Write for FakeStream {
                 .unwrap_or_else(|| json!({"consumed": false, "committed": null, "preedit": null})),
             _ => json!({}),
         };
-        let body = serde_json::to_vec(&json!({"id": id, "result": result})).unwrap();
+        let reply = match error {
+            Some(code) => json!({"id": id, "error": {"code": code, "message": "x"}}),
+            None => json!({"id": id, "result": result}),
+        };
+        let body = serde_json::to_vec(&reply).unwrap();
         self.reply.clear();
         self.pos = 0;
         self.reply
@@ -569,6 +588,7 @@ fn unknown_notices_are_dropped() {
         candidates: None,
         mode_popup: None,
         watch_backspace: false,
+        review_after_ms: None,
     });
     assert_eq!(out.notice, None);
     let out = from_ipc_output(ime::Output {
@@ -580,6 +600,7 @@ fn unknown_notices_are_dropped() {
         candidates: None,
         mode_popup: None,
         watch_backspace: false,
+        review_after_ms: None,
     });
     assert_eq!(out.notice, Some(Notice::EngineNotReady));
 }
@@ -1224,4 +1245,290 @@ fn a_watched_commit_that_keeps_composing_does_not_watch() {
     // 入力中の Backspace は、ふつうに、サーバーが受け取る(この旗とは関係ない)
     advance(&world, 0);
     assert!(b.watch_backspace.is_none());
+}
+
+// ---- サーバーが返したエラー(接続は続ける)---------------------------------------------
+
+/// サーバーで、読み「か」を打っている途中にする。
+fn composing_ka(world: &Shared) -> Backend<FakeConnector> {
+    let mut b = backend(world);
+    world
+        .borrow_mut()
+        .outputs
+        .push_back(preedit_out("か", "input"));
+    b.send_key(&key('k'));
+    assert!(b.is_remote());
+    b
+}
+
+fn fail_next(world: &Shared, method: &'static str, code: &'static str) {
+    world.borrow_mut().errors.push((method, code));
+}
+
+/// 最後の `n` 個の要求。
+fn last_calls(world: &Shared, n: usize) -> Vec<String> {
+    let calls = calls(world);
+    calls[calls.len() - n..].to_vec()
+}
+
+fn log_has(world: &Shared, text: &str) -> bool {
+    world.borrow().log.iter().any(|m| m.contains(text))
+}
+
+#[test]
+fn a_server_error_commits_the_screen_and_resends_the_key_on_the_same_connection() {
+    let world = new_world();
+    let mut b = composing_ka(&world);
+    fail_next(&world, "SendKey", "internal");
+    world
+        .borrow_mut()
+        .outputs
+        .push_back(preedit_out("ｓ", "input"));
+    let started = std::time::Instant::now();
+    let out = b.send_key(&key('s'));
+    // 1 打鍵 30 ms を超えない(送るのは、エラーのキー・Reset・送り直しの 3 回だけ)
+    assert!(started.elapsed() < Duration::from_millis(30));
+    // 画面の文字を確定して、打った文字は、サーバーで新しい入力になる
+    assert!(out.consumed);
+    assert_eq!(out.committed.as_deref(), Some("か"));
+    assert_eq!(out.preedit.as_ref().unwrap().text, "ｓ");
+    assert_eq!(out.notice, None);
+    assert_eq!(last_calls(&world, 3), ["SendKey", "Reset", "SendKey"]);
+    // 接続は、そのまま
+    assert!(b.is_remote());
+    assert_eq!(world.borrow().connects, 1);
+    assert!(log_has(&world, "keeping the connection (code: Internal)"));
+    assert!(!log_has(&world, "lost"));
+    // ログには、打った内容を書かない
+    assert!(!world.borrow().log.iter().any(|m| m.contains('か')));
+
+    // 次のキーは、ふつうにサーバーで変換される
+    world
+        .borrow_mut()
+        .outputs
+        .push_back(preedit_out("さ", "input"));
+    b.send_key(&key('a'));
+    world
+        .borrow_mut()
+        .outputs
+        .push_back(preedit_out("差", "converting"));
+    let out = b.send_key(&KeyEvent::new(Key::Space));
+    assert_eq!(out.notice, None);
+    assert_eq!(out.preedit.as_ref().unwrap().text, "差");
+    assert_eq!(
+        out.preedit.as_ref().unwrap().state,
+        PreeditState::Converting
+    );
+    assert!(b.is_remote());
+    assert_eq!(b.server_errors, 0);
+}
+
+#[test]
+fn a_server_error_on_space_commits_the_reading_and_is_not_engine_not_ready() {
+    let world = new_world();
+    let mut b = composing_ka(&world);
+    fail_next(&world, "SendKey", "internal");
+    let out = b.send_key(&KeyEvent::new(Key::Space));
+    // 「準備中です」にならず、読みのまま確定する。Space は、空のサーバーに送り直さない(空白が入るため)
+    assert_ne!(out.notice, Some(Notice::EngineNotReady));
+    assert!(out.consumed);
+    assert_eq!(out.committed.as_deref(), Some("か"));
+    assert!(out.preedit.is_none());
+    assert_eq!(last_calls(&world, 2), ["SendKey", "Reset"]);
+    assert!(b.is_remote());
+    assert!(!b.is_composing());
+
+    // 次の入力も、サーバーで
+    world
+        .borrow_mut()
+        .outputs
+        .push_back(preedit_out("ｋ", "input"));
+    assert!(b.test_key(&key('k')));
+    let out = b.send_key(&key('k'));
+    assert_eq!(out.preedit.as_ref().unwrap().text, "ｋ");
+    assert_eq!(last_calls(&world, 2), ["TestKey", "SendKey"]);
+    assert_eq!(world.borrow().connects, 1);
+}
+
+#[test]
+fn a_server_error_when_not_composing_just_resends_the_key() {
+    let world = new_world();
+    let mut b = backend(&world);
+    fail_next(&world, "SendKey", "internal");
+    world
+        .borrow_mut()
+        .outputs
+        .push_back(preedit_out("ｋ", "input"));
+    let out = b.send_key(&key('k'));
+    assert_eq!(out.committed, None);
+    assert_eq!(out.preedit.as_ref().unwrap().text, "ｋ");
+    assert_eq!(last_calls(&world, 3), ["SendKey", "Reset", "SendKey"]);
+    assert!(b.is_remote());
+}
+
+#[test]
+fn if_the_resent_key_fails_too_it_falls_over() {
+    let world = new_world();
+    let mut b = composing_ka(&world);
+    fail_next(&world, "SendKey", "internal");
+    fail_next(&world, "SendKey", "internal");
+    let out = b.send_key(&key('s'));
+    // 今までと同じ逃げ道: 画面の文字を確定して、打った文字は Local で始める
+    assert_eq!(out.committed.as_deref(), Some("か"));
+    assert_eq!(out.preedit.as_ref().unwrap().text, "ｓ");
+    assert!(!b.is_remote());
+    assert!(log_has(&world, "lost"));
+}
+
+#[test]
+fn an_error_in_test_key_is_answered_locally_and_the_next_key_realigns() {
+    let world = new_world();
+    let mut b = composing_ka(&world);
+    fail_next(&world, "TestKey", "internal");
+    // 入力中なので、受け取る
+    assert!(b.test_key(&KeyEvent::new(Key::Space)));
+    assert!(b.is_remote());
+    // もう一度聞かれても、サーバーには聞かない
+    assert!(b.test_key(&KeyEvent::new(Key::Space)));
+    assert_eq!(last_calls(&world, 1), ["TestKey"]);
+    // サーバーは入力を空に戻したかもしれないので、画面の文字を確定して、そろえる
+    let out = b.send_key(&KeyEvent::new(Key::Space));
+    assert_eq!(out.committed.as_deref(), Some("か"));
+    assert_ne!(out.notice, Some(Notice::EngineNotReady));
+    assert_eq!(last_calls(&world, 2), ["TestKey", "Reset"]);
+    assert!(b.is_remote());
+}
+
+#[test]
+fn an_error_in_test_key_before_input_uses_the_local_answer() {
+    let world = new_world();
+    let mut b = backend(&world);
+    b.send_key(&KeyEvent::new(Key::Enter)); // つなぐ
+    fail_next(&world, "TestKey", "internal");
+    assert!(b.test_key(&key('k')));
+    assert!(!b.test_key(&KeyEvent::new(Key::Enter)));
+    world
+        .borrow_mut()
+        .outputs
+        .push_back(preedit_out("ｋ", "input"));
+    let out = b.send_key(&key('k'));
+    assert_eq!(out.preedit.as_ref().unwrap().text, "ｋ");
+    assert_eq!(last_calls(&world, 3), ["TestKey", "Reset", "SendKey"]);
+}
+
+#[test]
+fn an_unknown_session_is_created_again_on_the_same_connection() {
+    let world = new_world();
+    let mut b = composing_ka(&world);
+    fail_next(&world, "SendKey", "unknown_session");
+    world
+        .borrow_mut()
+        .outputs
+        .push_back(preedit_out("ｓ", "input"));
+    let out = b.send_key(&key('s'));
+    assert_eq!(out.committed.as_deref(), Some("か"));
+    assert_eq!(out.preedit.as_ref().unwrap().text, "ｓ");
+    assert_eq!(
+        last_calls(&world, 3),
+        ["SendKey", "CreateSession", "SendKey"]
+    );
+    // 送り直したキーは、新しい Session へ
+    assert_eq!(world.borrow().send_params.last().unwrap()["session"], 2);
+    assert_eq!(world.borrow().connects, 1);
+    assert!(b.is_remote());
+}
+
+#[test]
+fn a_new_session_is_switched_to_the_current_mode() {
+    let world = new_world();
+    let mut b = composing_ka(&world);
+    // 作り直した Session が、直接入力で始まった(いまは、ひらがな)
+    world.borrow_mut().create_mode = "direct";
+    fail_next(&world, "Commit", "unknown_session");
+    let out = b.commit();
+    assert_eq!(out.committed.as_deref(), Some("か"));
+    assert_eq!(
+        last_calls(&world, 3),
+        ["Commit", "CreateSession", "SendKey"]
+    );
+    assert_eq!(
+        world.borrow().send_params.last().unwrap()["key"]["kind"],
+        "toggle_mode"
+    );
+    assert_eq!(b.mode(), Mode::Hiragana);
+    assert!(b.is_remote());
+}
+
+#[test]
+fn a_server_error_on_commit_commits_the_screen() {
+    let world = new_world();
+    let mut b = backend(&world);
+    world
+        .borrow_mut()
+        .outputs
+        .push_back(preedit_out("今日", "converting"));
+    b.send_key(&key('k'));
+    fail_next(&world, "Commit", "internal");
+    let out = b.commit();
+    assert_eq!(out.committed.as_deref(), Some("今日"));
+    assert!(!b.is_composing());
+    assert_eq!(last_calls(&world, 2), ["Commit", "Reset"]);
+    assert!(b.is_remote());
+}
+
+#[test]
+fn a_server_error_on_reset_is_ignored() {
+    let world = new_world();
+    let mut b = composing_ka(&world);
+    fail_next(&world, "Reset", "internal");
+    b.reset();
+    assert!(b.is_remote());
+    assert!(!b.is_composing());
+    assert!(!log_has(&world, "lost"));
+    // 取り消しのエラーは、数えない
+    assert_eq!(b.server_errors, 0);
+}
+
+#[test]
+fn three_server_errors_in_a_row_fall_over() {
+    let world = new_world();
+    let mut b = composing_ka(&world);
+    for round in 1..=2 {
+        fail_next(&world, "TestKey", "internal");
+        assert!(b.test_key(&key('s')));
+        world
+            .borrow_mut()
+            .outputs
+            .push_back(preedit_out("ｓ", "input"));
+        b.send_key(&key('s'));
+        // 送り直しが通っても、続いている数は戻さない(同じ失敗を、繰り返さないため)
+        assert_eq!(b.server_errors, round);
+        assert!(b.is_remote(), "{round} 回目は、接続を続ける");
+    }
+    fail_next(&world, "TestKey", "internal");
+    assert!(b.test_key(&key('s')));
+    // 3 回目: 今までと同じに、Local に切り替える
+    assert!(!b.is_remote());
+    assert!(log_has(&world, "lost"));
+    assert!(log_has(
+        &world,
+        "error reply from the server (code: Internal)"
+    ));
+    let out = b.send_key(&key('s'));
+    assert_eq!(out.committed.as_deref(), Some("ｓ"));
+}
+
+#[test]
+fn a_normal_answer_resets_the_count_of_server_errors() {
+    let world = new_world();
+    let mut b = composing_ka(&world);
+    fail_next(&world, "SendKey", "internal");
+    b.send_key(&key('s'));
+    assert_eq!(b.server_errors, 1);
+    world
+        .borrow_mut()
+        .outputs
+        .push_back(preedit_out("さ", "input"));
+    b.send_key(&key('a'));
+    assert_eq!(b.server_errors, 0);
 }

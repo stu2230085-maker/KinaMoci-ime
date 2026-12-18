@@ -153,6 +153,13 @@ pub struct Conversion {
     pub typo_absorption: bool,
     /// 日本語と英語の自動の見分け(ローマ字のまま打った英単語を、英語のまま残す)。既定はオン
     pub english_detect: bool,
+    /// 送る前の誤変換の知らせ(手が止まったら、間違っていそうな文節の下線を変える)。既定はオン
+    pub review_notice: bool,
+    /// 手が止まってから、知らせるまでの時間(ミリ秒)。200〜5000。既定は 800
+    pub review_delay_ms: u16,
+    /// 知らせる境目(1 位と、近い候補の点の差がこれより小さい文節に印を付ける)。0〜5000。既定は 800。
+    /// 設定画面には出さない(設定ファイルにだけ書ける、裏の値)
+    pub review_margin: u16,
 }
 
 impl Default for Conversion {
@@ -164,6 +171,9 @@ impl Default for Conversion {
             prediction: true,
             typo_absorption: true,
             english_detect: true,
+            review_notice: true,
+            review_delay_ms: 800,
+            review_margin: 800,
         }
     }
 }
@@ -355,6 +365,27 @@ impl Settings {
                 )),
             }
         };
+        let int16 = |key: &str,
+                     path: &[&str],
+                     min: i64,
+                     max: i64,
+                     out: &mut u16,
+                     warnings: &mut Vec<Warning>| {
+            let Some(value) = lookup(root, path) else {
+                return;
+            };
+            match value.as_i64() {
+                Some(n) if (min..=max).contains(&n) => *out = n as u16,
+                Some(n) => warnings.push(Warning::new(
+                    key,
+                    format!("{n} は、範囲({min}〜{max})の外です。既定値({out})にしました"),
+                )),
+                None => warnings.push(Warning::new(
+                    key,
+                    format!("整数ではありません。既定値({out})にしました"),
+                )),
+            }
+        };
         let flag = |key: &str, path: &[&str], out: &mut bool, warnings: &mut Vec<Warning>| {
             let Some(value) = lookup(root, path) else {
                 return;
@@ -461,6 +492,28 @@ impl Settings {
             "conversion.english_detect",
             &["conversion", "english_detect"],
             &mut settings.conversion.english_detect,
+            &mut warnings,
+        );
+        flag(
+            "conversion.review_notice",
+            &["conversion", "review_notice"],
+            &mut settings.conversion.review_notice,
+            &mut warnings,
+        );
+        int16(
+            "conversion.review_delay_ms",
+            &["conversion", "review_delay_ms"],
+            200,
+            5000,
+            &mut settings.conversion.review_delay_ms,
+            &mut warnings,
+        );
+        int16(
+            "conversion.review_margin",
+            &["conversion", "review_margin"],
+            0,
+            5000,
+            &mut settings.conversion.review_margin,
             &mut warnings,
         );
         if let Some(value) = lookup(root, &["conversion", "space_width"]) {
@@ -577,6 +630,12 @@ impl Settings {
         conversion.insert(
             "english_detect".into(),
             json!(self.conversion.english_detect),
+        );
+        // 裏の値(`review_margin`)は、設定画面が扱わないので、書かない(ファイルに書いた値が残る)
+        conversion.insert("review_notice".into(), json!(self.conversion.review_notice));
+        conversion.insert(
+            "review_delay_ms".into(),
+            json!(self.conversion.review_delay_ms),
         );
         conversion.insert(
             "live_space".into(),
@@ -1043,6 +1102,34 @@ mod tests {
     }
 
     #[test]
+    fn review_notice_settings_are_read_checked_and_the_margin_is_kept_on_save() {
+        let d = Settings::default().conversion;
+        assert!(d.review_notice);
+        assert_eq!((d.review_delay_ms, d.review_margin), (800, 800));
+        let set = load_json(
+            r#"{"format":"kinamoci-settings","version":1,"conversion":{"review_notice":false,"review_delay_ms":1500,"review_margin":500}}"#,
+        );
+        let c = set.settings.conversion;
+        assert!(!c.review_notice);
+        assert_eq!((c.review_delay_ms, c.review_margin), (1500, 500));
+        assert!(set.warnings.is_empty());
+        let bad = load_json(
+            r#"{"format":"kinamoci-settings","version":1,"conversion":{"review_delay_ms":50,"review_margin":"x"}}"#,
+        );
+        assert_eq!(bad.settings.conversion.review_delay_ms, 800);
+        assert_eq!(bad.settings.conversion.review_margin, 800);
+        let keys: Vec<&str> = bad.warnings.iter().map(|w| w.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["conversion.review_delay_ms", "conversion.review_margin"]
+        );
+        // 裏の値は、保存で書き換えない(ファイルに書いた値が残る)
+        let mut raw = json!({ "conversion": { "review_margin": 500 } });
+        Settings::default().apply_to(&mut raw);
+        assert_eq!(raw["conversion"]["review_margin"], json!(500));
+    }
+
+    #[test]
     fn saving_writes_the_conversion_settings_and_keeps_unknown_ones() {
         let mut raw = json!({ "conversion": { "live": false, "later": 1 } });
         let mut settings = Settings::default();
@@ -1059,6 +1146,8 @@ mod tests {
                 "prediction": true,
                 "typo_absorption": false,
                 "english_detect": true,
+                "review_notice": true,
+                "review_delay_ms": 800,
                 "later": 1
             })
         );

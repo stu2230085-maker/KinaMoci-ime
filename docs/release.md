@@ -4,7 +4,7 @@
 
 1. `main` にマージすると、[release-please](https://github.com/googleapis/release-please) がリリースの PR を作る(または更新する)。版と `CHANGELOG.md` は、Conventional Commits の題から決まる
 2. その PR をマージすると、タグとリリースができる(0.x でも、Pre-release にしない正式なリリース。`release-please-config.json` の `prerelease`)
-3. 同じワークフロー([release.yml](../.github/workflows/release.yml))が、Windows でビルドして、zip・`setup.exe`・`SHA256SUMS.txt`・ビルドの証明を付ける
+3. 同じワークフロー([release.yml](../.github/workflows/release.yml))が、Windows でビルドして、zip・`setup.exe`・`SHA256SUMS.txt`・ビルドの証明を付ける。証明の束(sigstore の bundle)も `KinaMoci-<版>.sigstore.json` として添付する(1 つの束が zip と setup.exe の両方を含む)。設定画面の更新の確かめ(0.6.0 から)は、GitHub に聞かずに、この束で本物かを確かめる
 
 ワークフローは、リリースのページの本文の末尾に、[コード署名の方針](../README.md#コード署名の方針-code-signing-policy)へのリンクも足す。
 
@@ -19,7 +19,7 @@
 1. `main` に push があるたびに、release-please のあとで、`release.yml` の `notes` ジョブ(`release-notes.yml`)が、リリース PR の本文の末尾の、印(`kinamoci-notes:begin` と `end`)の間に、下書きを書く。release-please が本文を作り直しても、すぐ書き直す。何度回しても、印は 1 組
 2. **持ち主が、リリース PR の本文(特に下書き)を読む。** それが、リリースの説明文の確認になる(CLAUDE.md)。直したいときは、本文の印の間を直すか、元(PR の欄、`docs/release-notes/`)を直す。印の間を直しても、次の `main` への push で、書き直される。最後に直すのは、マージの直前にする
 3. マージすると、リリースができる。`package` ジョブが、リリース PR の下書きを取り出して、リリースの説明文にする。下書きがなければ、警告を出して、release-please の説明文のまま、関わった人を足す
-4. 最後に、公開したファイルを取り直して、ハッシュ(`SHA256SUMS.txt`)と来歴(`gh attestation verify`)、説明文の節(「入れ方」、署名の方針)を確かめる。合わなければ、ワークフローが赤になる
+4. 最後に、公開したファイルを取り直して、ハッシュ(`SHA256SUMS.txt`)と来歴(`gh attestation verify`。添付した束だけでも、このワークフローと `main` からの証明として通ること)、説明文の節(「入れ方」、署名の方針)を確かめる。合わなければ、ワークフローが赤になる
 
 - 手で動かすとき: Actions の「Release notes draft」を実行する(リリース PR の番号は、省いてよい)
 - 作るのは `scripts/release/build-notes.sh <版>`、PR の欄を読むのは `pr-section.sh`、本文に入れるのは `put-notes.sh`、取り出すのは `take-notes.sh`。どれも、GitHub には何も書き込まない(書き込むのはワークフローだけ。書き込み先は、リリース PR の本文と、リリースの説明文だけ)

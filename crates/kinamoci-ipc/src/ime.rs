@@ -185,7 +185,7 @@ pub struct Candidates {
     pub look: Option<WindowLook>,
 }
 
-/// Session だけを指す引数(`DeleteSession`・`Reset`・`Commit`)。
+/// Session だけを指す引数(`DeleteSession`・`Reset`・`Commit`・`Review`)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionParams {
     pub session: u64,
@@ -273,6 +273,27 @@ pub struct Output {
     /// 答えに付く。DLL は、これがあるときだけ、確定の直後の Backspace を 1 回、サーバーに知らせる
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watch_backspace: bool,
+    /// 送る前の誤変換の知らせ(設定 `conversion.review_notice` がオンのときだけ、入力中の答えに付く)。
+    /// DLL は、次のキーが来ないまま、この時間(ミリ秒)がたったら `Review` を送り、返ってきた所の下線を変える。
+    /// 0 は、すぐ(Space で変換したとき)。付いていなければ(古いサーバー、設定がオフ)、`Review` を送らない
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_after_ms: Option<u32>,
+}
+
+/// 印を付ける所(`preedit.text` の中の、始まりと長さ。文字の数。Unicode のコードポイント単位)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewMark {
+    pub start: usize,
+    pub len: usize,
+}
+
+/// `Review` の結果。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ReviewResult {
+    /// 間違っていそうな文節。なければ空(印を消す)
+    pub marks: Vec<ReviewMark>,
+    /// 印を付けたときの `preedit.text`。DLL は、いま見せている文字列と違えば、使わない
+    pub text: String,
 }
 
 /// 要求(`method` と `params`)。
@@ -285,6 +306,8 @@ pub enum Request {
     SendKey(KeyParams),
     Reset(SessionParams),
     Commit(SessionParams),
+    /// 送る前の誤変換の知らせ: 入力中の文字列の、間違っていそうな文節を聞く(キーの処理とは別。`docs/misconversion-notice-plan.md`)
+    Review(SessionParams),
 }
 
 impl Request {
@@ -297,6 +320,7 @@ impl Request {
             Request::SendKey(_) => "SendKey",
             Request::Reset(_) => "Reset",
             Request::Commit(_) => "Commit",
+            Request::Review(_) => "Review",
         }
     }
 
@@ -305,9 +329,10 @@ impl Request {
         let params = match self {
             Request::Hello(p) => serde_json::to_value(p),
             Request::CreateSession => Ok(json!({})),
-            Request::DeleteSession(p) | Request::Reset(p) | Request::Commit(p) => {
-                serde_json::to_value(p)
-            }
+            Request::DeleteSession(p)
+            | Request::Reset(p)
+            | Request::Commit(p)
+            | Request::Review(p) => serde_json::to_value(p),
             Request::TestKey(p) | Request::SendKey(p) => serde_json::to_value(p),
         }
         .expect("JSON にできる");
@@ -340,6 +365,7 @@ impl Request {
             "SendKey" => parse(method, params).map(Request::SendKey),
             "Reset" => parse(method, params).map(Request::Reset),
             "Commit" => parse(method, params).map(Request::Commit),
+            "Review" => parse(method, params).map(Request::Review),
             other => Err(ErrorBody::new(
                 ErrorCode::UnknownMethod,
                 format!("知らない method です: {other}"),
@@ -453,6 +479,11 @@ impl<T: Read + Write> ImeClient<T> {
     pub fn commit(&mut self, session: u64) -> Result<Output, ClientError> {
         self.call_typed(&Request::Commit(SessionParams { session }))
     }
+
+    /// 入力中の文字列の、間違っていそうな文節を聞く。答えに `review_after_ms` が付いたサーバーにだけ送る。
+    pub fn review(&mut self, session: u64) -> Result<ReviewResult, ClientError> {
+        self.call_typed(&Request::Review(SessionParams { session }))
+    }
 }
 
 #[cfg(any(windows, unix))]
@@ -562,6 +593,7 @@ mod tests {
             Request::SendKey(key),
             Request::Reset(SessionParams { session: 2 }),
             Request::Commit(SessionParams { session: 2 }),
+            Request::Review(SessionParams { session: 2 }),
         ];
         for (i, request) in requests.iter().enumerate() {
             let message = request.to_message(i as u64 + 1);
@@ -641,6 +673,7 @@ mod tests {
             candidates: None,
             mode_popup: None,
             watch_backspace: false,
+            review_after_ms: None,
         };
         let value = serde_json::to_value(&output).unwrap();
         assert_eq!(

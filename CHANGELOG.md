@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.5.1](https://github.com/Ya-hari/KinaMoci-ime/compare/v0.5.0...v0.5.1) (2026-12-18)
+
+
+### 修正
+
+* サーバーで要求の処理が panic しても、その要求だけを失敗にして、接続は続ける ([#223](https://github.com/Ya-hari/KinaMoci-ime/issues/223)) ([b758e91](https://github.com/Ya-hari/KinaMoci-ime/commit/b758e912d949ad3883c6762eb637cf9898a80952))
+* 変換から読みに戻したあとに英字を打つと、サーバーが落ちて「準備中です」になるのを直す ([#219](https://github.com/Ya-hari/KinaMoci-ime/issues/219)) ([be25d6f](https://github.com/Ya-hari/KinaMoci-ime/commit/be25d6fc9eb3773aed0417643978bf9c95765455))
+* 打っている途中の英単語を、打ったキーのまま見せ、打ち間違いとして直さない(testing、asking) ([#214](https://github.com/Ya-hari/KinaMoci-ime/issues/214)) ([3167ba7](https://github.com/Ya-hari/KinaMoci-ime/commit/3167ba7c194499956ff44a7df3f927b514918be8))
+* 英単語の ing の形も、サ変接続にする(askingした が asking下 にならないように) ([#220](https://github.com/Ya-hari/KinaMoci-ime/issues/220)) ([bd278a8](https://github.com/Ya-hari/KinaMoci-ime/commit/bd278a888b504cc95486e1b78629dac56cca3c3d))
+
 ## [0.5.0](https://github.com/Ya-hari/KinaMoci-ime/compare/v0.4.0...v0.5.0) (2026-12-15)
 
 

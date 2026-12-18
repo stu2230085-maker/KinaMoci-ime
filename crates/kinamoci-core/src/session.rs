@@ -16,6 +16,7 @@ use crate::bunsetsu;
 use crate::learning::{self, Committed, Learning, SharedLearning};
 use crate::live::{self, LiveClause, LiveConversion};
 use crate::predict;
+use crate::review::{self, ReviewRule};
 use crate::romaji::{Composer, RomajiTable};
 use crate::romaji_word;
 use crate::typo::TypoCorrector;
@@ -1587,6 +1588,43 @@ impl Session {
         }
     }
 
+    /// 送る前の誤変換の知らせ(`docs/misconversion-notice-plan.md`): 入力中の文字列のうち、間違っていそうな文節の
+    /// 位置(`preedit` の `text` の中の、始まりと長さ。文字の数)。
+    ///
+    /// 見せている文字列が、読み全体の 1 位の変換と同じときだけ出す(途中がかなのまま、英単語や打ち間違いを直した所、
+    /// 予測や、選び直した候補を見せているときは、出さない)。変換の結果は変えない。
+    pub fn review_marks(&self, converter: &Converter, rule: ReviewRule) -> Vec<(usize, usize)> {
+        let Some(preedit) = self.preedit() else {
+            return Vec::new();
+        };
+        let reading: String = match &self.state {
+            State::Input(_) if !self.live.shown.is_empty() => {
+                self.live.shown.iter().map(|c| c.reading.as_str()).collect()
+            }
+            State::Converting { clauses, .. } => {
+                clauses.iter().map(|c| c.reading.as_str()).collect()
+            }
+            _ => return Vec::new(),
+        };
+        let clauses = review::review(converter, &reading);
+        let text: String = clauses.iter().map(|c| c.surface.as_str()).collect();
+        if text != preedit.text {
+            return Vec::new();
+        }
+        let starts: Vec<usize> = clauses
+            .iter()
+            .scan(0, |at, c| {
+                let start = *at;
+                *at += c.surface.chars().count();
+                Some(start)
+            })
+            .collect();
+        review::flagged(&clauses, rule)
+            .into_iter()
+            .map(|i| (starts[i], clauses[i].surface.chars().count()))
+            .collect()
+    }
+
     fn action(&self, event: &KeyEvent) -> Action {
         let shift = event.modifiers.shift;
         // 切り替えのキーは、どのモード・どの状態でも受け取る
@@ -2206,6 +2244,46 @@ mod tests {
     }
 
     #[test]
+    fn review_marks_point_at_a_close_homophone_in_the_shown_text() {
+        // 天気と転機が、ほとんど同じ点
+        let engine = mini_with(&[("てんき", 1, 1, 3600, "転機")]);
+        let rule = ReviewRule {
+            margin: 800.0,
+            max_flags: 1,
+        };
+        let marked = |s: &Session| -> Vec<String> {
+            let text: Vec<char> = s.preedit().unwrap().text.chars().collect();
+            s.review_marks(&engine, rule)
+                .into_iter()
+                .map(|(start, len)| text[start..start + len].iter().collect())
+                .collect()
+        };
+        let mut s = live_session(SpaceClause::default());
+        type_str(&mut s, "kyouhaiitenkidesune", Some(&engine));
+        let live = marked(&s);
+        assert_eq!(live.len(), 1, "{live:?}");
+        assert!(live[0].contains("天気"), "{live:?}");
+        // Space で変換しても、同じ所
+        s.send_key(&KeyEvent::new(Key::Space), Some(&engine));
+        assert_eq!(marked(&s), live);
+        // しきい値が 0 なら、印はない
+        assert!(
+            s.review_marks(
+                &engine,
+                ReviewRule {
+                    margin: 0.0,
+                    max_flags: 1
+                }
+            )
+            .is_empty()
+        );
+        // 打ち始め(かなのまま)は、出さない
+        let mut s = live_session(SpaceClause::default());
+        type_str(&mut s, "te", Some(&engine));
+        assert!(s.review_marks(&engine, rule).is_empty());
+    }
+
+    #[test]
     fn an_english_word_typed_in_romaji_stays_english_and_can_be_switched_off() {
         use crate::testutil::mini_with_english;
         let engine = mini_with_english(
@@ -2336,6 +2414,45 @@ mod tests {
             .committed
             .unwrap_or_default();
         assert_eq!(text, "testing");
+    }
+
+    #[test]
+    fn letters_after_kana_from_a_conversion_do_not_panic() {
+        use crate::testutil::mini_with_english;
+        // 変換から読みに戻すと、打ったキーの中に、かなが入る。そのあとに英字を打っても、落ちない
+        let engine = mini_with_english("english", &[("ぢｓこｒｄ", "discord")]);
+        let mut s = live_session(SpaceClause::Last);
+        type_str(&mut s, "kyouhaiitenki", Some(&engine));
+        key(&mut s, Key::Space, Some(&engine));
+        key(&mut s, Key::Escape, Some(&engine));
+        type_str(&mut s, "discordde", Some(&engine));
+        key(&mut s, Key::Enter, Some(&engine));
+        // 矢印・Backspace・変換を混ぜても、落ちない
+        let keys = [
+            Key::Left,
+            Key::Right,
+            Key::Backspace,
+            Key::Space,
+            Key::Escape,
+        ];
+        for (i, text) in [
+            "testinghadiscorddesu",
+            "netflixwomiru",
+            "pushshitakara",
+            "review-onegai",
+        ]
+        .iter()
+        .enumerate()
+        {
+            for k in keys {
+                let mut s = live_session(SpaceClause::Last);
+                type_str(&mut s, text, Some(&engine));
+                key(&mut s, k, Some(&engine));
+                key(&mut s, keys[i % keys.len()], Some(&engine));
+                type_str(&mut s, "discordde", Some(&engine));
+                key(&mut s, Key::Enter, Some(&engine));
+            }
+        }
     }
 
     fn key(s: &mut Session, key: Key, engine: Option<&Converter>) -> Output {

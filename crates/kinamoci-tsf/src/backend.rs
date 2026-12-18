@@ -6,6 +6,9 @@
 //! 逃げ道(`docs/ime.md`、`docs/ime-3b-plan.md`):
 //! - 読みを打っている途中に、文字や編集のキーが時間切れになったら、**確定せずに**、打ったキーを Local に打ち直して、そのまま打ち続ける(打ちかけのローマ字を確定しないため)
 //! - それ以外の時間切れ(変換中など)・切断・読めない応答のとき、**画面に出ているとおりに確定**して(変換中なら、選んでいる候補のまま)、Local に切り替える
+//! - サーバーが**エラーを返した**とき(`ClientError::Server`。サーバーは、要求の中で panic しても、その要求にだけエラーを返して、接続を続ける)は、
+//!   接続を捨てない。その要求だけあきらめる: 画面に出ている文字を確定し、`Reset` でサーバーの入力の状態を空にそろえて、キーをもう一度だけ送る
+//!   (「知らない Session」なら、同じ接続で `CreateSession` からやり直す)。エラーが [`MAX_SERVER_ERRORS`] 回続いたら、上と同じに Local に切り替える
 //! - つなぎ直しは、入力中でないときだけ。失敗が続くと、間を 5 秒 → 30 秒 → 60 秒と空け、そのあとは、`activate` まで Local のまま
 //! - パイプがなくてつなげないときは、`Connector::start_server` でサーバーを起動する(待たない。Local で続けて、1 秒後につなぎ直す)。
 //!   起動は、1 回の `Activate` で 3 回まで、30 秒以上の間隔で。起動してよいかの条件は、`launcher.rs`
@@ -23,7 +26,7 @@ use kinamoci_core::session::{
 };
 use kinamoci_ipc::client::ClientError;
 use kinamoci_ipc::ime::{self, ImeClient};
-use kinamoci_ipc::protocol::PROTOCOL_VERSION;
+use kinamoci_ipc::protocol::{ErrorBody, ErrorCode, PROTOCOL_VERSION};
 
 /// サーバーへの要求 1 回の、待つ時間の上限。打鍵が、これ以上は止まらない。
 pub const REQUEST_TIMEOUT: Duration = Duration::from_millis(200);
@@ -39,6 +42,10 @@ pub const RETRY_DELAYS: [Duration; 3] = [
 /// 時間切れのあと、次のキーですぐ試し直す回数の上限。サーバーが、起動の直後で遅いだけなら、数回で追いつく。
 /// これを超えても答えないときは、ふつうの間(`RETRY_DELAYS`)をあける。
 pub const QUICK_RETRIES: u32 = 3;
+
+/// サーバーが返したエラーが、これだけ続いたら、接続を捨てて Local に切り替える(同じ失敗を、何度も繰り返さないため)。
+/// あきらめた要求のあと、ふつうに答えた要求があれば、数え直す。
+pub const MAX_SERVER_ERRORS: u32 = 3;
 
 /// サーバーへのつなぎ方。本物は、名前付きパイプ。テストでは、偽の通信路。
 pub trait Connector {
@@ -127,6 +134,11 @@ pub struct Backend<C: Connector> {
     popup_due: bool,
     /// 打ち間違いを直した確定のあと、次のキーを待っている(確定した時刻)。次のキーが Backspace なら、1 回だけサーバーに知らせる
     watch_backspace: Option<Instant>,
+    /// 続けて、サーバーがエラーを返した回数(ふつうに答えたら、0 に戻す)
+    server_errors: u32,
+    /// `TestKey` にサーバーがエラーを返し、サーバーの入力の状態が、画面と合っていないかもしれない(エラーの種類)。
+    /// 次の `send_key`・`commit`・`reset` で、そろえる
+    resync: Option<ErrorCode>,
 }
 
 /// 確定のあとの Backspace を、サーバーに知らせる、確定からの時間の限り(場所を変えたあとの Backspace を、拾わない)。
@@ -161,6 +173,8 @@ impl<C: Connector> Backend<C> {
             popup_look: Some(ime::WindowLook::default()),
             popup_due: false,
             watch_backspace: None,
+            server_errors: 0,
+            resync: None,
         };
         backend.mode = backend.builtin_initial_mode();
         backend.local = backend.fresh_local();
@@ -296,12 +310,24 @@ impl<C: Connector> Backend<C> {
         let Some(remote) = self.remote.as_mut() else {
             return self.local.test_key(event);
         };
+        if self.resync.is_some() {
+            // 次の `send_key` で、画面の文字を確定して、そろえる(入力中でないなら、`local` が「受け取る」と答えている)
+            return true;
+        }
         let result =
             remote
                 .client
                 .test_key(remote.session, to_ipc_key(event.key), to_ipc_mods(event));
         match result {
-            Ok(eaten) => eaten,
+            Ok(eaten) => {
+                self.server_errors = 0;
+                eaten
+            }
+            Err(ClientError::Server(body)) if self.keep_after_server_error(&body) => {
+                // この問い合わせだけ、あきらめる。サーバーは、入力の状態を空に戻したかもしれないので、次のキーでそろえる
+                self.resync = Some(body.code);
+                self.is_composing() || self.local.test_key(event)
+            }
             Err(e) => {
                 self.fail_over(&e, is_retypable(event));
                 // 入力中だったなら、次のキー(`send_key`)で、画面のとおりに確定する
@@ -327,13 +353,16 @@ impl<C: Connector> Backend<C> {
             return false;
         };
         // 答え(受け取らない)は使わない。記録するのは、サーバー
-        if let Err(e) = remote.client.send_key_in(
+        match remote.client.send_key_in(
             remote.session,
             to_ipc_key(event.key),
             to_ipc_mods(event),
             self.no_learning,
         ) {
-            self.fail_over(&e, false);
+            Ok(_) => {}
+            // 知らせるだけなので、サーバーのエラーは、ログに書いて終わり(入力中ではないので、そろえるものもない)
+            Err(ClientError::Server(body)) => self.log_server_error(&body),
+            Err(e) => self.fail_over(&e, false),
         }
         true
     }
@@ -366,6 +395,9 @@ impl<C: Connector> Backend<C> {
             let out = self.local.send_key(event, None);
             return self.apply(out);
         };
+        if let Some(code) = self.resync.take() {
+            return self.resend_after_error(event, code);
+        }
         let result = remote.client.send_key_in(
             remote.session,
             to_ipc_key(event.key),
@@ -374,17 +406,13 @@ impl<C: Connector> Backend<C> {
         );
         match result {
             Ok(out) => {
-                if event.key == Key::ToggleMode && out.consumed {
-                    // 設定がオフなら、付いてこない
-                    self.popup_look = out.mode_popup.clone();
-                }
+                self.server_errors = 0;
                 let composing = self.is_composing();
-                let restarted = out.committed.is_some();
-                let watch = out.watch_backspace && restarted && out.preedit.is_none();
-                let out = self.apply_remote(out);
-                self.record(event, composing, restarted);
-                self.watch_backspace = watch.then(|| self.connector.now());
-                out
+                self.take_key_output(event, out, composing)
+            }
+            Err(ClientError::Server(body)) if self.keep_after_server_error(&body) => {
+                self.watch_backspace = None;
+                self.resend_after_error(event, body.code)
             }
             Err(e) => {
                 self.watch_backspace = None;
@@ -420,8 +448,17 @@ impl<C: Connector> Backend<C> {
             let out = self.local.commit();
             return self.apply(out);
         };
+        if let Some(code) = self.resync.take() {
+            return self.commit_after_error(code);
+        }
         match remote.client.commit(remote.session) {
-            Ok(out) => self.apply_remote(out),
+            Ok(out) => {
+                self.server_errors = 0;
+                self.apply_remote(out)
+            }
+            Err(ClientError::Server(body)) if self.keep_after_server_error(&body) => {
+                self.commit_after_error(body.code)
+            }
             Err(e) => {
                 self.fail_over(&e, false);
                 self.pending
@@ -441,11 +478,20 @@ impl<C: Connector> Backend<C> {
         self.typed = None;
         self.restored = false;
         self.local.reset();
-        if let Some(remote) = self.remote.as_mut()
-            && let Err(e) = remote.client.reset(remote.session)
-        {
-            self.fail_over(&e, false);
-            self.pending = None;
+        if self.remote.is_none() {
+            self.resync = None;
+            return;
+        }
+        // `TestKey` のエラーのあとなら、ここでそろう(「知らない Session」なら、作り直す)
+        let code = self.resync.take().unwrap_or(ErrorCode::Internal);
+        match self.realign(code) {
+            Ok(()) => {}
+            // 取り消しのエラーは、無視する(接続は使える。次の入力は、サーバーが空の状態から始める)
+            Err(ClientError::Server(body)) => self.log_server_error(&body),
+            Err(e) => {
+                self.fail_over(&e, false);
+                self.pending = None;
+            }
         }
     }
 
@@ -468,13 +514,160 @@ impl<C: Connector> Backend<C> {
     fn drop_remote(&mut self) {
         // 接続を閉じれば、サーバーは、その接続の Session を片付ける
         self.remote = None;
+        self.server_errors = 0;
+        self.resync = None;
+    }
+
+    /// サーバーが受け取ったキーの答えを、画面に反映する。`composing` は、キーの前に入力中だったか。
+    fn take_key_output(&mut self, event: &KeyEvent, out: ime::Output, composing: bool) -> Output {
+        if event.key == Key::ToggleMode && out.consumed {
+            // 設定がオフなら、付いてこない
+            self.popup_look = out.mode_popup.clone();
+        }
+        let restarted = out.committed.is_some();
+        let watch = out.watch_backspace && restarted && out.preedit.is_none();
+        let out = self.apply_remote(out);
+        self.record(event, composing, restarted);
+        self.watch_backspace = watch.then(|| self.connector.now());
+        out
+    }
+
+    /// サーバーがエラーを返した。接続を続けるなら `true`(ログに書く)。続けて [`MAX_SERVER_ERRORS`] 回目なら `false`
+    /// (呼んだ側が、ほかの失敗と同じに、`fail_over` する)。
+    fn keep_after_server_error(&mut self, body: &ErrorBody) -> bool {
+        self.server_errors += 1;
+        if self.server_errors >= MAX_SERVER_ERRORS {
+            return false;
+        }
+        self.log_server_error(body);
+        true
+    }
+
+    /// ログには、エラーの種類だけを書く(サーバーの文には、要求の中身が混ざることがあるので、書かない)。
+    fn log_server_error(&self, body: &ErrorBody) {
+        self.connector.log(&format!(
+            "error reply from the server; keeping the connection (code: {:?})",
+            body.code
+        ));
+    }
+
+    /// サーバーの入力の状態を、空にそろえる。「知らない Session」なら、同じ接続の上で、Session を作り直す。
+    fn realign(&mut self, code: ErrorCode) -> Result<(), ClientError> {
+        if code == ErrorCode::UnknownSession {
+            return self.renew_session();
+        }
+        let remote = self.remote.as_mut().expect("つながっているときだけ呼ぶ");
+        remote.client.reset(remote.session)
+    }
+
+    /// 同じ接続の上で、Session を作り直す。サーバーのモードが、いまのモードと違えば、合わせさせる。
+    fn renew_session(&mut self) -> Result<(), ClientError> {
+        let remote = self.remote.as_mut().expect("つながっているときだけ呼ぶ");
+        let info = remote.client.create_session_info()?;
+        let server_mode = match info.mode {
+            Some(ime::Mode::Direct) => Some(Mode::Direct),
+            Some(ime::Mode::Hiragana) => Some(Mode::Hiragana),
+            Some(ime::Mode::Unknown) | None => None,
+        };
+        if server_mode.is_some_and(|m| m != self.mode) {
+            remote.client.send_key(
+                info.session,
+                ime::Key::ToggleMode,
+                ime::Modifiers::default(),
+            )?;
+        }
+        remote.session = info.session;
+        self.connector
+            .log("created the session again on the same connection");
+        Ok(())
+    }
+
+    /// サーバーがエラーを返したキーを、やり直す。画面に出ている文字を、そのまま確定し、サーバーをそろえて、
+    /// キーをもう一度だけ送る。そこで失敗したら、`fail_over`。
+    ///
+    /// 確定した文字があるときに送り直すのは、新しい入力を始めるキー(文字と、モードの切り替え)だけ。Space・Enter・Backspace などは、
+    /// 入力中の文字に向けたキーなので、空のサーバーに送ると、別の意味になる(空白が入る、文字が消える)。確定で、受け取ったことにする。
+    fn resend_after_error(&mut self, event: &KeyEvent, code: ErrorCode) -> Output {
+        let text = self.shown.take().map(|p| p.text);
+        self.candidates = None;
+        self.typed = None;
+        self.restored = false;
+        let resend = text.is_none() || starts_input(event);
+        let result = self.realign(code).and_then(|()| {
+            if !resend {
+                return Ok(None);
+            }
+            let remote = self.remote.as_mut().expect("つながっている");
+            remote
+                .client
+                .send_key_in(
+                    remote.session,
+                    to_ipc_key(event.key),
+                    to_ipc_mods(event),
+                    self.no_learning,
+                )
+                .map(Some)
+        });
+        match result {
+            Ok(Some(mut out)) => {
+                if let Some(text) = text {
+                    // 確定したので、キーは受け取ったことにする。受け取られなかった文字(数字など)は、確定に足す
+                    let mut all = text;
+                    if let Some(more) = out.committed.take() {
+                        all.push_str(&more);
+                    }
+                    if !out.consumed
+                        && let Key::Char(c) = event.key
+                    {
+                        all.push(c);
+                    }
+                    out.committed = Some(all);
+                    out.consumed = true;
+                }
+                self.take_key_output(event, out, false)
+            }
+            Ok(None) => {
+                let out = text.map(committed).unwrap_or_default();
+                self.apply(out)
+            }
+            Err(e) => {
+                self.fail_over(&e, false);
+                match text {
+                    Some(text) => self.flush_pending(text, event),
+                    None => {
+                        let out = self.local.send_key(event, None);
+                        self.apply(out)
+                    }
+                }
+            }
+        }
+    }
+
+    /// サーバーがエラーを返した確定を、やり直す。画面に出ている文字を確定して、サーバーをそろえる。
+    fn commit_after_error(&mut self, code: ErrorCode) -> Output {
+        let text = self.shown.take().map(|p| p.text);
+        self.candidates = None;
+        self.typed = None;
+        self.restored = false;
+        if let Err(e) = self.realign(code) {
+            self.fail_over(&e, false);
+        }
+        let out = text.map(committed).unwrap_or_default();
+        self.apply(out)
     }
 
     /// つながらなくなった。画面に出ている文字を、確定待ちにして、Local に切り替える。
     /// `retype` は、時間切れになったキーが、打ち直したあとに続けられるキーか([`is_retypable`])。
     fn fail_over(&mut self, error: &ClientError, retype: bool) {
+        let reason = match error {
+            // サーバーの文には、要求の中身が混ざることがあるので、種類だけ
+            ClientError::Server(body) => {
+                format!("error reply from the server (code: {:?})", body.code)
+            }
+            other => other.to_string(),
+        };
         self.connector.log(&format!(
-            "server connection lost; using the local mode: {error}"
+            "server connection lost; using the local mode: {reason}"
         ));
         self.drop_remote();
         self.local = self.fresh_local();
@@ -600,6 +793,7 @@ impl<C: Connector> Backend<C> {
             Ok(remote) => {
                 self.remote = Some(remote);
                 self.mode_synced = true;
+                self.server_errors = 0;
                 self.failures = 0;
                 self.absences = 0;
                 self.retry_at = None;
@@ -720,6 +914,15 @@ fn is_retypable(event: &KeyEvent) -> bool {
         Key::Char(_) | Key::Backspace | Key::Delete | Key::Left | Key::Right | Key::Home | Key::End
     ) && !event.modifiers.ctrl
         && !event.modifiers.alt
+}
+
+/// 何もない状態から、新しい入力を始めうるキー(文字と、モードの切り替え)。
+fn starts_input(event: &KeyEvent) -> bool {
+    match event.key {
+        Key::Char(_) => !event.modifiers.ctrl && !event.modifiers.alt,
+        Key::ToggleMode => true,
+        _ => false,
+    }
 }
 
 fn committed(text: String) -> Output {

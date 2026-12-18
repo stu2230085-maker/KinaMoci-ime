@@ -63,6 +63,15 @@ fn main() {
     };
 
     log::init(log::default_path());
+    // 落ちたら、場所だけを記録する(中身には、打った文字が入ることがあるので、書かない)。
+    // 接続ごとのスレッドが落ちると、DLL からは「応答の前に、接続が閉じられました」としか見えない
+    std::panic::set_hook(Box::new(|info| {
+        let at = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()))
+            .unwrap_or_default();
+        log::write(&format!("panicked at {at}"));
+    }));
     let version = env!("CARGO_PKG_VERSION");
     let settings_path = value_of("--settings")
         .map(std::path::PathBuf::from)
