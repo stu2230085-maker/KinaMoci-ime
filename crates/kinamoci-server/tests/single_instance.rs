@@ -1,12 +1,11 @@
-//! 本物のサーバー(`kinamoci-server.exe`)と `kinamoci-ctl.exe` を、プロセスとして動かす通しの確認(Windows のみ)。
+//! 本物のサーバー(`kinamoci-server`)と `kinamoci-ctl` を、プロセスとして動かす通しの確認。
 //!
 //! - 同時に何個も起動しても、1 つだけが残る(2 つが、管理用と IME 用のパイプを分け合って、両方とも終了する、ということが起きない)
 //! - `kinamoci-ctl status` / `stop` の出力と終了コード
 //!
-//! パイプの名前と、ログ・設定の置き場所は、テストごとに別(本物のサーバーや、この PC の設定・ログには、触らない)。
-//! 子プロセスの `LOCALAPPDATA` と `APPDATA` を、一時のフォルダにする。
+//! パイプ/ソケットの名前と、ログ・設定の置き場所は、テストごとに別(本物のサーバーや、この PC の設定・ログには、触らない)。
 
-#![cfg(windows)]
+#![cfg(any(windows, unix))]
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -24,11 +23,17 @@ impl Env {
         let root = std::env::temp_dir().join(format!("kinamoci-single-{id}-{name}"));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("data")).unwrap();
-        Env {
-            root,
-            control: format!(r"\\.\pipe\kinamoci-test-{id}-{name}-control"),
-            ime: format!(r"\\.\pipe\kinamoci-test-{id}-{name}-ime"),
-        }
+        #[cfg(windows)]
+        let (control, ime) = (
+            format!(r"\\.\pipe\kinamoci-test-{id}-{name}-control"),
+            format!(r"\\.\pipe\kinamoci-test-{id}-{name}-ime"),
+        );
+        #[cfg(unix)]
+        let (control, ime) = (
+            root.join("control.sock").to_string_lossy().into_owned(),
+            root.join("ime.sock").to_string_lossy().into_owned(),
+        );
+        Env { root, control, ime }
     }
 
     fn server(&self) -> Child {
@@ -43,6 +48,9 @@ impl Env {
             .arg(self.root.join("settings.json"))
             .env("LOCALAPPDATA", &self.root)
             .env("APPDATA", &self.root)
+            .env("XDG_CONFIG_HOME", &self.root)
+            .env("XDG_DATA_HOME", &self.root)
+            .env("XDG_STATE_HOME", &self.root)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -231,31 +239,36 @@ fn ctl_status_output_has_no_user_data() {
 
 #[test]
 fn stop_gives_up_when_the_server_does_not_answer() {
-    // パイプはあるが、何も答えない(固まったサーバーの代わり)。stop は、時間切れで失敗を返す
-    use std::os::windows::io::FromRawHandle;
-    use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
-    use windows::Win32::System::Pipes::{
-        CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT,
-    };
-    use windows::core::PCWSTR;
-
+    // パイプ/ソケットはあるが、何も答えない(固まったサーバーの代わり)。stop は、時間切れで失敗を返す
     let env = Env::new("stuck");
-    let wide: Vec<u16> = env.control.encode_utf16().chain(Some(0)).collect();
-    // SAFETY: `wide` は 0 で終わる文字列。属性は、既定
-    let handle = unsafe {
-        CreateNamedPipeW(
-            PCWSTR(wide.as_ptr()),
-            PIPE_ACCESS_DUPLEX,
-            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-            4,
-            4096,
-            4096,
-            0,
-            None,
-        )
+    #[cfg(windows)]
+    let _guard = {
+        use std::os::windows::io::FromRawHandle;
+        use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+        use windows::Win32::System::Pipes::{
+            CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT,
+        };
+        use windows::core::PCWSTR;
+
+        let wide: Vec<u16> = env.control.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: `wide` は 0 で終わる文字列。属性は、既定
+        let handle = unsafe {
+            CreateNamedPipeW(
+                PCWSTR(wide.as_ptr()),
+                PIPE_ACCESS_DUPLEX,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                4,
+                4096,
+                4096,
+                0,
+                None,
+            )
+        };
+        // SAFETY: いま作った、有効なハンドル。`File` が、持ち主になる(閉じるのも)
+        unsafe { std::fs::File::from_raw_handle(handle.0) }
     };
-    // SAFETY: いま作った、有効なハンドル。`File` が、持ち主になる(閉じるのも)
-    let _pipe = unsafe { std::fs::File::from_raw_handle(handle.0) };
+    #[cfg(unix)]
+    let _guard = std::os::unix::net::UnixListener::bind(&env.control).unwrap();
 
     let started = Instant::now();
     let output = env.ctl(&["stop", "--wait-ms", "500"]);
