@@ -4045,7 +4045,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kinamoci-cli"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "clap",
  "kinamoci-core",
@@ -4054,14 +4054,14 @@ dependencies = [
 
 [[package]]
 name = "kinamoci-core"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "kinamoci-dict",
 ]
 
 [[package]]
 name = "kinamoci-corpus"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "clap",
  "flate2",
@@ -4073,14 +4073,14 @@ dependencies = [
 
 [[package]]
 name = "kinamoci-dict"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "memmap2",
 ]
 
 [[package]]
 name = "kinamoci-dictool"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "clap",
  "csv",
@@ -4095,7 +4095,7 @@ dependencies = [
 
 [[package]]
 name = "kinamoci-eval"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "clap",
  "kinamoci-core",
@@ -4106,7 +4106,7 @@ dependencies = [
 
 [[package]]
 name = "kinamoci-ipc"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4115,7 +4115,7 @@ dependencies = [
 
 [[package]]
 name = "kinamoci-server"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "embed-resource",
  "kinamoci-core",
@@ -4128,7 +4128,7 @@ dependencies = [
 
 [[package]]
 name = "kinamoci-settings"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "embed-resource",
  "futures",
@@ -4146,7 +4146,7 @@ dependencies = [
 
 [[package]]
 name = "kinamoci-tsf"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "embed-resource",
  "kinamoci-core",
@@ -4158,7 +4158,7 @@ dependencies = [
 
 [[package]]
 name = "kinamoci-update"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "aws-lc-sys",
  "semver",
