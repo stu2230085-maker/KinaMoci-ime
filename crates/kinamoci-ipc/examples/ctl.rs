@@ -9,7 +9,7 @@
 //!
 //! 名前を指定してつなぐときは、最後に `--pipe \\.\pipe\名前` を付ける。
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 fn main() {
     use kinamoci_ipc::client::ControlClient;
 
@@ -56,8 +56,8 @@ fn main() {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 fn main() {
-    eprintln!("管理用パイプは、Windows でだけ動きます");
+    eprintln!("この OS には、まだ対応していません");
     std::process::exit(1);
 }

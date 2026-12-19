@@ -12,14 +12,9 @@ use kinamoci_core::learning::{self, Learning};
 
 use crate::log;
 
-/// 標準の場所: `%LOCALAPPDATA%\KinaMoci\learning\learning.tsv`。
+/// 標準の場所(Windows: `%LOCALAPPDATA%\KinaMoci\learning\learning.tsv`、Unix: `$XDG_DATA_HOME/kinamoci/learning/learning.tsv`)。
 pub fn default_path() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|dir| {
-        PathBuf::from(dir)
-            .join("KinaMoci")
-            .join("learning")
-            .join("learning.tsv")
-    })
+    kinamoci_ipc::settings::data_dir().map(|dir| dir.join("learning").join("learning.tsv"))
 }
 
 /// 読む。ファイルがなければ空。古いものは捨てる(`expire`)。

@@ -490,7 +490,7 @@ impl<T: Read + Write> ImeClient<T> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 impl ImeClient<crate::pipe_stream::PipeStream> {
     /// このユーザーの IME 用パイプに、時間切れ(`timeout`。DLL は 200 ミリ秒)でつなぐ。サーバーが動いていなければ、`NotFound`。
     pub fn connect(

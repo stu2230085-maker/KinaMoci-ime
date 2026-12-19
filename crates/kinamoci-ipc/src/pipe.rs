@@ -68,6 +68,51 @@ pub fn ime_pipe_path() -> std::io::Result<String> {
     current_user_sid().map(|sid| ime_pipe_path_for(&sid))
 }
 
+/// Unix での実行時ディレクトリ(`$XDG_RUNTIME_DIR/kinamoci`、なければ `/tmp/kinamoci-<uid>`)。
+#[cfg(unix)]
+pub fn runtime_dir() -> std::path::PathBuf {
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        return std::path::PathBuf::from(dir).join("kinamoci");
+    }
+    let suffix = current_user_tag();
+    std::env::temp_dir().join(format!("kinamoci-{suffix}"))
+}
+
+#[cfg(unix)]
+fn current_user_tag() -> String {
+    use std::os::unix::fs::MetadataExt;
+    // Linux では /proc/self の所有者 UID が自分の実効 UID に一致する(外部クレート・unsafe 不要)
+    if let Ok(meta) = std::fs::metadata("/proc/self") {
+        return meta.uid().to_string();
+    }
+    std::env::var("USER")
+        .ok()
+        .filter(|u| {
+            !u.is_empty()
+                && u.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+        .unwrap_or_else(|| "user".to_string())
+}
+
+/// このユーザーの、管理用ソケットのパス(Unix)。
+#[cfg(unix)]
+pub fn control_pipe_path() -> std::io::Result<String> {
+    Ok(runtime_dir()
+        .join("control.sock")
+        .to_string_lossy()
+        .into_owned())
+}
+
+/// このユーザーの、IME 用ソケットのパス(Unix)。
+#[cfg(unix)]
+pub fn ime_pipe_path() -> std::io::Result<String> {
+    Ok(runtime_dir()
+        .join("ime.sock")
+        .to_string_lossy()
+        .into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +135,15 @@ mod tests {
         let sid = current_user_sid().unwrap();
         assert!(sid.starts_with("S-1-"), "{sid}");
         assert!(control_pipe_path().unwrap().contains(&sid));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_socket_paths_end_with_expected_filenames() {
+        let control = control_pipe_path().unwrap();
+        let ime = ime_pipe_path().unwrap();
+        assert!(control.ends_with("/control.sock"), "{control}");
+        assert!(ime.ends_with("/ime.sock"), "{ime}");
+        assert_ne!(control, ime);
     }
 }

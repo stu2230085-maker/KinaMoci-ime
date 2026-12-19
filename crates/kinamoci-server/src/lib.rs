@@ -20,9 +20,9 @@ pub mod state;
 pub mod typo_store;
 pub mod userdict_store;
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 pub mod ctl;
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 pub mod pipe;
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 pub mod single;

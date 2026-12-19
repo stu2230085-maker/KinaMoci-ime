@@ -17,14 +17,9 @@ pub fn init(path: Option<PathBuf>) {
     }
 }
 
-/// 標準の場所(`%LOCALAPPDATA%\KinaMoci\log\server.log`)。
+/// 標準の場所(Windows: `%LOCALAPPDATA%\KinaMoci\log\server.log`、Unix: `$XDG_STATE_HOME/kinamoci/log/server.log`)。
 pub fn default_path() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|dir| {
-        PathBuf::from(dir)
-            .join("KinaMoci")
-            .join("log")
-            .join("server.log")
-    })
+    kinamoci_ipc::settings::state_dir().map(|dir| dir.join("log").join("server.log"))
 }
 
 /// `path` に 1 行足す。ディレクトリがなければ作り、`max_bytes` を超えていたら `.old` に回す。
