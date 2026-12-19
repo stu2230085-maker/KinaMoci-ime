@@ -387,6 +387,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     data.push(DataInfo::from_meta(&cli.connection, connection.meta_json()));
     let mut converter = Converter::new(dictionaries, connection)?;
     converter.set_penalties(cli.penalties());
+    converter.use_candidate_data();
     let p = converter.penalties();
     println!(
         "ペナルティ: 記号 {}、ひらがなとカタカナの混ざり {}、文の終わりの接頭詞 {}",

@@ -17,6 +17,9 @@ on:
         description: 'リリース PR の番号(省くと、release-please のブランチの PR)'
         required: false
         type: string
+  # リリース PR に、持ち主が紹介文のコメント(<!-- kinamoci-notes:intro --> で始まる)を書いたら、すぐ作り直す
+  issue_comment:
+    types: [created, edited]
 
 permissions:
   contents: read
@@ -27,6 +30,12 @@ concurrency:
 
 jobs:
   draft:
+    # コメントで動くのは、持ち主が書いた紹介文のコメントだけ(ほかのコメントでは動かない)
+    if: >-
+      github.event_name != 'issue_comment' || (
+        github.event.issue.pull_request &&
+        github.event.comment.author_association == 'OWNER' &&
+        startsWith(github.event.comment.body, '<!-- kinamoci-notes:intro -->'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -52,7 +61,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           GH_REPO: ${{ github.repository }}
-          INPUT_PR: ${{ inputs.pr }}
+          INPUT_PR: ${{ inputs.pr || github.event.issue.number }}
         run: |
           pr="$INPUT_PR"
           if [ -z "$pr" ]; then
@@ -60,6 +69,11 @@ jobs:
           fi
           if ! [[ "$pr" =~ ^[0-9]+$ ]]; then
             echo "::notice::開いているリリース PR がありません。何もしません"
+            echo "pr=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$(gh pr view "$pr" --json headRefName,state --jq '.headRefName + " " + .state')" != "release-please--branches--main OPEN" ]; then
+            echo "::notice::#$pr は、開いているリリース PR ではありません。何もしません"
             echo "pr=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -79,6 +93,10 @@ jobs:
           PR: ${{ steps.find.outputs.pr }}
           VERSION: ${{ steps.find.outputs.version }}
         run: |
+          # 紹介文: リリース PR への、持ち主のコメントのうち、<!-- kinamoci-notes:intro --> で始まる最後のもの(docs/release.md)
+          NOTES_INTRO=$(gh api "repos/$GH_REPO/issues/$PR/comments?per_page=100" \
+            --jq '[.[] | select(.author_association == "OWNER" and (.body | startswith("<!-- kinamoci-notes:intro -->")))] | last | .body // "" | sub("^<!-- kinamoci-notes:intro -->"; "")')
+          export NOTES_INTRO
           scripts/release/build-notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
           gh pr view "$PR" --json body --jq .body > "$RUNNER_TEMP/body.md"
           scripts/release/put-notes.sh "$RUNNER_TEMP/body.md" "$RUNNER_TEMP/notes.md" > "$RUNNER_TEMP/body-new.md"

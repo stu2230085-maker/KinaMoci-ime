@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mozc の辞書(src/data/dictionary_oss)を取得する。
+# Mozc の辞書(src/data/dictionary_oss)と、候補に足す記号・絵文字・顔文字・単漢字・異体字のデータを取得する。
 #
 # 使い方: scripts/fetch/mozc.sh [出力先]
 #   出力先の既定は work/sources/mozc

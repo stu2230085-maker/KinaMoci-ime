@@ -1,6 +1,6 @@
 //! 管理用パイプを話す専用のスレッド。**パイプの呼び出しは、画面のスレッドでは、しない**(`docs/ipc.md`)。
 //!
-//! - 画面からは、`Command` を送る(`Save`: 設定を書く、`SaveLearning`: 学習のオン・オフも書く、`ClearLearning`: 学習を全部消す、`ClearTypoLog`: 打ち間違いの記録を全部消す、`Restart`: エンジンの再起動、`Quit`: 終わる)
+//! - 画面からは、`Command` を送る(`Save`: 設定を書く、`SaveLearning`: 学習のオン・オフも書く、`SaveChannel`: 知らせる更新の版を書く、`ClearLearning`: 学習を全部消す、`ClearTypoLog`: 打ち間違いの記録を全部消す、`Restart`: エンジンの再起動、`Quit`: 終わる)
 //! - 画面へは、`Event` を、`emit` で返す(画面のスレッドに渡すのは、呼ぶ側)
 //! - `Save` は、200 ミリ秒まとめる(続けて来たら、最後の 1 つだけ書く)。書いたあと、必ず `ReloadSettings` を送る(`docs/settings.md`)
 //! - `GetStatus` は、2 秒ごと。つながっていなければ、そのたびにつなぎ直す。サーバーが止まっていても、設定ファイルは書く
@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use kinamoci_ipc::client::{ClientError, ControlClient};
 use kinamoci_ipc::protocol::{EngineState, Status};
 use kinamoci_ipc::settings::{self, Settings, Warning};
+use kinamoci_update::Channel;
+use serde_json::Value;
 
 /// 設定を書く前に、続けて来る変更を、まとめて待つ時間。
 pub const DEBOUNCE: Duration = Duration::from_millis(200);
@@ -25,6 +27,8 @@ pub enum Command {
     Save(Settings),
     /// `Save` に加えて、`learning.enabled` も書く(すぐ書く)
     SaveLearning(Settings),
+    /// 知らせる更新の版(`update.channel`)を書く(すぐ書く。待っている保存があれば、一緒に書く)
+    SaveChannel(Channel),
     /// 学習(覚えた語とつながり)を、サーバーに全部忘れさせる
     ClearLearning,
     /// 打ち間違いの記録を、サーバーに全部消させる
@@ -191,8 +195,8 @@ impl<T: Read + Write> Worker<T> {
         }
     }
 
-    /// 書いて、`ReloadSettings` を送る。`learning` が真なら、`learning.enabled` も書く。
-    fn save(&mut self, settings: &Settings, learning: bool) -> SaveOutcome {
+    /// 書いて、`ReloadSettings` を送る。`extra` は、`Settings` の保存では書かれない値(まとまり、キー、値)。
+    fn save(&mut self, settings: &Settings, extra: Option<(&str, &str, Value)>) -> SaveOutcome {
         let Some(path) = self.settings_path.clone() else {
             return SaveOutcome {
                 note: "保存できませんでした: 設定の場所(APPDATA)が分かりません".into(),
@@ -203,11 +207,9 @@ impl<T: Read + Write> Worker<T> {
         let written = settings::save(&path, settings)
             .map_err(|e| e.to_string())
             .and_then(|()| {
-                if learning {
-                    write_learning(&path, settings.learning.enabled).map_err(|e| e.to_string())
-                } else {
-                    Ok(())
-                }
+                extra.map_or(Ok(()), |(section, key, value)| {
+                    write_value(&path, section, key, value).map_err(|e| e.to_string())
+                })
             });
         if let Err(e) = written {
             return SaveOutcome {
@@ -325,7 +327,7 @@ impl<T: Read + Write> Worker<T> {
             if pending.as_ref().is_some_and(|(_, due)| now >= *due)
                 && let Some((settings, _)) = pending.take()
             {
-                let outcome = self.save(&settings, false);
+                let outcome = self.save(&settings, None);
                 emit(Event::Saved(outcome));
                 next_poll = now; // 反映のあとの状態を、すぐ見せる
             }
@@ -345,7 +347,19 @@ impl<T: Read + Write> Worker<T> {
                 Ok(Command::SaveLearning(settings)) => {
                     // 待っている保存の内容は、こちらに含まれている
                     pending = None;
-                    let outcome = self.save(&settings, true);
+                    let enabled = settings.learning.enabled.into();
+                    let outcome = self.save(&settings, Some(("learning", "enabled", enabled)));
+                    emit(Event::Saved(outcome));
+                    next_poll = Instant::now();
+                }
+                Ok(Command::SaveChannel(channel)) => {
+                    let settings = match (pending.take(), &self.settings_path) {
+                        (Some((settings, _)), _) => settings,
+                        (None, Some(path)) => settings::load(path).settings,
+                        (None, None) => Settings::default(),
+                    };
+                    let extra = ("update", "channel", channel.as_str().into());
+                    let outcome = self.save(&settings, Some(extra));
                     emit(Event::Saved(outcome));
                     next_poll = Instant::now();
                 }
@@ -366,7 +380,7 @@ impl<T: Read + Write> Worker<T> {
                 }
                 Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => {
                     if let Some((settings, _)) = pending.take() {
-                        let outcome = self.save(&settings, false);
+                        let outcome = self.save(&settings, None);
                         emit(Event::Saved(outcome));
                     }
                     return;
@@ -377,20 +391,18 @@ impl<T: Read + Write> Worker<T> {
     }
 }
 
-/// `learning.enabled` だけを書き換える。`kinamoci-ipc` の `apply_to` は、`learning` を書かないため。
+/// `section.key` だけを書き換える。`kinamoci-ipc` の `apply_to` が書かないもの(`learning`・`update`)に使う。
 /// 先に `settings::save` を通した(JSON のオブジェクトで、版も新しすぎない)ファイルに使う。
-fn write_learning(path: &Path, enabled: bool) -> std::io::Result<()> {
-    let mut raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+fn write_value(path: &Path, section: &str, key: &str, value: Value) -> std::io::Result<()> {
+    let mut raw: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
     let Some(root) = raw.as_object_mut() else {
         return Err(std::io::ErrorKind::InvalidData.into());
     };
-    let learning = root
-        .entry("learning")
-        .or_insert_with(|| serde_json::json!({}));
-    if !learning.is_object() {
-        *learning = serde_json::json!({});
+    let section = root.entry(section).or_insert_with(|| serde_json::json!({}));
+    if !section.is_object() {
+        *section = serde_json::json!({});
     }
-    learning["enabled"] = enabled.into();
+    section[key] = value;
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     std::fs::write(&tmp, format!("{}\n", serde_json::to_string_pretty(&raw)?))?;
@@ -476,7 +488,7 @@ mod tests {
     fn 場所が分からないときは保存の失敗を返す() {
         let mut worker: Worker<Cursor<Vec<u8>>> =
             Worker::new(None, || Err(ClientError::Disconnected));
-        let outcome = worker.save(&Settings::default(), false);
+        let outcome = worker.save(&Settings::default(), None);
         assert!(outcome.failed);
     }
 
@@ -501,6 +513,50 @@ mod tests {
             (&raw["learning"]["future"], &raw["other"]),
             (&1.into(), &2.into())
         );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn ほかの設定を保存しても_知らせる版は消えない() {
+        use crate::update_check::channel_in;
+        let path = temp_path("channel");
+        let mut settings = Settings::default();
+        settings.appearance.candidate_window.font_size = 20;
+        let (tx, rx) = mpsc::channel();
+        // まだファイルがなくても書ける。待っている保存も、一緒に書く
+        tx.send(Command::Save(settings.clone())).unwrap();
+        tx.send(Command::SaveChannel(Channel::Beta)).unwrap();
+        tx.send(Command::Quit).unwrap();
+        stopped_worker(path.clone()).run(rx, |_| {});
+        assert_eq!(channel_in(&path), Some(Channel::Beta));
+        let saved = settings::load(&path).settings;
+        assert_eq!(saved.appearance.candidate_window.font_size, 20);
+
+        // 学習のオン・オフの保存と、見た目などの保存のあとも残る
+        let (tx, rx) = mpsc::channel();
+        settings.appearance.candidate_window.font_size = 14;
+        settings.learning.enabled = false;
+        tx.send(Command::SaveLearning(settings.clone())).unwrap();
+        tx.send(Command::Save(settings)).unwrap();
+        tx.send(Command::Quit).unwrap();
+        stopped_worker(path.clone()).run(rx, |_| {});
+        assert_eq!(channel_in(&path), Some(Channel::Beta));
+
+        // 知らせる版だけを変えても、ほかの設定は変わらない
+        let (tx, rx) = mpsc::channel();
+        tx.send(Command::SaveChannel(Channel::Stable)).unwrap();
+        tx.send(Command::Quit).unwrap();
+        stopped_worker(path.clone()).run(rx, |_| {});
+        assert_eq!(channel_in(&path), Some(Channel::Stable));
+        let saved = settings::load(&path).settings;
+        assert_eq!(saved.appearance.candidate_window.font_size, 14);
+        assert!(!saved.learning.enabled);
+
+        // BOM が付いていても読む。知らない名前は、ないものとする
+        std::fs::write(&path, "\u{feff}{\"update\":{\"channel\":\"alpha\"}}").unwrap();
+        assert_eq!(channel_in(&path), Some(Channel::Alpha));
+        std::fs::write(&path, r#"{"update":{"channel":"x"}}"#).unwrap();
+        assert_eq!(channel_in(&path), None);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

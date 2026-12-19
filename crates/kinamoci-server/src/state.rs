@@ -585,6 +585,15 @@ impl ServerState {
     }
 
     /// いま使っている、変換の設定(キーのたびに見るので、全体は複製しない)。
+    pub fn key_settings(&self) -> settings::Keys {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .loaded
+            .settings
+            .keys
+    }
+
     pub fn conversion_settings(&self) -> settings::Conversion {
         self.inner
             .lock()

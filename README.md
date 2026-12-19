@@ -157,4 +157,4 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 
 - 署名するのは、このリポジトリのソースから GitHub Actions でビルドしたものだけです
 - 作者・レビュー・署名の承認: [Ya-hari](https://github.com/Ya-hari)
-- プライバシー: KinaMoci は、入力した内容も、利用状況も、外部に送りません。すべて PC の中で動きます
+- プライバシー: KinaMoci は、入力した内容も、利用状況も、外部に送りません。変換は、すべて PC の中で動きます。新しい版の確認のときだけ、設定画面のプログラムが GitHub のリリース一覧を読みます(設定で止められます)

@@ -71,6 +71,57 @@ pub(crate) fn set_current(keys: TypedKeys) {
     CURRENT.with(|c| *c.borrow_mut() = Some(keys));
 }
 
+thread_local! {
+    /// 変換のやり直し(文節の長さを変えたとき)で、英数字の候補だけに使うキー。変換には使わない
+    static FOR_CANDIDATES: RefCell<Option<TypedKeys>> = const { RefCell::new(None) };
+}
+
+/// いま渡されているキー(変換に入るときに取っておき、[`with_candidate_keys`] に渡す)。
+pub(crate) fn current() -> Option<TypedKeys> {
+    CURRENT.with(|c| c.borrow().clone())
+}
+
+/// `keys` を、英数字の候補([`typed_letters`])だけに使わせて、`f` を呼ぶ。
+pub(crate) fn with_candidate_keys<R>(keys: Option<TypedKeys>, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<TypedKeys>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            FOR_CANDIDATES.with(|c| *c.borrow_mut() = previous);
+        }
+    }
+    let _restore = Restore(FOR_CANDIDATES.with(|c| c.replace(keys)));
+    f()
+}
+
+/// 読み `reading` を打ったローマ字(`ねこ` → `neko`)。キーが渡されていないか、読みの一部でも、
+/// 打ったキーがわからなければ `None`。
+pub(crate) fn typed_letters(reading: &str) -> Option<String> {
+    let find = |keys: &Option<TypedKeys>| {
+        let keys = keys.as_ref()?;
+        let chars: Vec<char> = reading.chars().collect();
+        let start = offset_of(keys, &chars)?;
+        let end = start + chars.len();
+        let mut at = start;
+        let mut out = String::new();
+        for g in keys
+            .groups
+            .iter()
+            .filter(|g| g.start >= start && g.end <= end)
+        {
+            if g.start != at || g.keys.is_empty() || !g.keys.chars().all(|c| c.is_ascii_graphic()) {
+                return None;
+            }
+            out.push_str(&g.keys);
+            at = g.end;
+        }
+        (at == end).then_some(out)
+    };
+    CURRENT
+        .with(|c| find(&c.borrow()))
+        .or_else(|| FOR_CANDIDATES.with(|c| find(&c.borrow())))
+}
+
 fn is_leftover_letter(c: char) -> bool {
     matches!(c, 'ａ'..='ｚ')
 }
@@ -365,6 +416,30 @@ mod tests {
         assert_eq!(offset_of(&k, &['ｔ', 'ふ', 'ぃ']), Some(1));
         // 区切りの途中からは合わない
         assert_eq!(offset_of(&k, &['ぃ', 'ｘ']), None);
+    }
+
+    #[test]
+    fn the_typed_letters_of_a_part_are_found() {
+        let found = with_keys(Some(keys()), || {
+            [
+                typed_letters("ねｔふぃｘ"),
+                typed_letters("を"),
+                typed_letters("ぃｘ"),
+                typed_letters("ねこ"),
+            ]
+        });
+        let expected = [
+            Some("netfix".to_string()),
+            Some("wo".to_string()),
+            None,
+            None,
+        ];
+        assert_eq!(found, expected);
+        assert_eq!(typed_letters("を"), None);
+        with_candidate_keys(Some(keys()), || {
+            assert_eq!(typed_letters("を").as_deref(), Some("wo"));
+        });
+        assert_eq!(typed_letters("を"), None);
     }
 
     #[test]

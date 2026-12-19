@@ -297,13 +297,15 @@ impl<C: Connector> Backend<C> {
             if !self.mode_synced && self.mode == Mode::Direct {
                 self.ensure_connected();
             }
-            // 入力中でなければ、`local` は、何もない状態。サーバーも同じ決まりなので、ここで答えられる
-            if !self.local.test_key(event) {
+            // 入力中でなければ、`local` は、何もない状態。サーバーも同じ決まりなので、ここで答えられる。
+            // 割り当てを変えられるキー(変換・無変換・Ctrl+Space)だけは、設定がサーバーにあるので、いつも聞く
+            let ask = event.is_assignable();
+            if !ask && !self.local.test_key(event) {
                 return false;
             }
             self.ensure_connected();
             // つないだら、サーバーの最初のモードに変わっていることがある(直接入力なら、聞かずに「受け取らない」)
-            if !self.local.test_key(event) {
+            if !ask && !self.local.test_key(event) {
                 return false;
             }
         }
@@ -311,8 +313,8 @@ impl<C: Connector> Backend<C> {
             return self.local.test_key(event);
         };
         if self.resync.is_some() {
-            // 次の `send_key` で、画面の文字を確定して、そろえる(入力中でないなら、`local` が「受け取る」と答えている)
-            return true;
+            // 次の `send_key` で、画面の文字を確定して、そろえる
+            return self.is_composing() || self.local.test_key(event);
         }
         let result =
             remote
@@ -376,12 +378,31 @@ impl<C: Connector> Backend<C> {
     /// キーを処理して、画面に反映する内容を返す。
     pub fn send_key(&mut self, event: &KeyEvent) -> Output {
         self.popup_due = false;
+        let before = self.mode;
         let out = self.send_key_inner(event);
-        if event.key == Key::ToggleMode && out.consumed {
+        let switched =
+            event.key == Key::ToggleMode || (event.is_assignable() && self.mode != before);
+        if switched && out.consumed {
             self.user_toggled = true;
             self.popup_due = true;
         }
         out
+    }
+
+    /// 決まったモードにするキー(ひらがな・英数など)。いまのモードが `target` なら、何もせずに `None`
+    /// (キーは受け取る。入力中の文字も、そのまま)。違えば、切り替えのキー([`Key::ToggleMode`])と同じに処理する。
+    ///
+    /// つなぐ前のモードは、組み込みの一覧によるもので、つないだとたんに、サーバーのモードに変わることがある。
+    /// 比べる前に、つないでおく(逆のモードに切り替えないため)。
+    pub fn send_mode_key(&mut self, target: Mode) -> Option<Output> {
+        if !self.is_composing() {
+            self.ensure_connected();
+        }
+        if self.mode == target {
+            self.popup_due = false;
+            return None;
+        }
+        Some(self.send_key(&KeyEvent::new(Key::ToggleMode)))
     }
 
     fn send_key_inner(&mut self, event: &KeyEvent) -> Output {
@@ -520,7 +541,11 @@ impl<C: Connector> Backend<C> {
 
     /// サーバーが受け取ったキーの答えを、画面に反映する。`composing` は、キーの前に入力中だったか。
     fn take_key_output(&mut self, event: &KeyEvent, out: ime::Output, composing: bool) -> Output {
-        if event.key == Key::ToggleMode && out.consumed {
+        let switched = match event.key {
+            Key::ToggleMode => out.consumed,
+            _ => event.is_assignable() && from_ipc_mode(out.mode).is_some_and(|m| m != self.mode),
+        };
+        if switched {
             // 設定がオフなら、付いてこない
             self.popup_look = out.mode_popup.clone();
         }
@@ -955,6 +980,8 @@ fn to_ipc_key(key: Key) -> ime::Key {
         Key::PageUp => ime::Key::PageUp,
         Key::PageDown => ime::Key::PageDown,
         Key::ToggleMode => ime::Key::ToggleMode,
+        Key::Henkan => ime::Key::Henkan,
+        Key::Muhenkan => ime::Key::Muhenkan,
         Key::F7 => ime::Key::F7,
         Key::Other => ime::Key::Other,
     }
@@ -998,11 +1025,15 @@ fn from_ipc_output(out: ime::Output) -> Output {
             )
             | None => None,
         },
-        mode: match out.mode {
-            Some(ime::Mode::Direct) => Some(Mode::Direct),
-            Some(ime::Mode::Hiragana) => Some(Mode::Hiragana),
-            Some(ime::Mode::Unknown) | None => None,
-        },
+        mode: from_ipc_mode(out.mode),
+    }
+}
+
+fn from_ipc_mode(mode: Option<ime::Mode>) -> Option<Mode> {
+    match mode {
+        Some(ime::Mode::Direct) => Some(Mode::Direct),
+        Some(ime::Mode::Hiragana) => Some(Mode::Hiragana),
+        Some(ime::Mode::Unknown) | None => None,
     }
 }
 

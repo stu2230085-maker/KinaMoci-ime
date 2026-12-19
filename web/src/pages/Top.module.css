@@ -1,0 +1,428 @@
+.title {
+  font-size: 40px;
+  font-weight: 900;
+}
+
+/* お知らせ */
+.notice {
+  max-width: 928px;
+  margin: 0 auto;
+  padding: 24px 24px 0;
+}
+
+/* ヒーロー */
+.hero {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 80px 24px 96px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
+  text-align: center;
+}
+
+.catch {
+  font-size: clamp(30px, 8vw, 64px);
+  line-height: 1.25;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+
+.catch span {
+  display: inline-block;
+}
+
+.lead {
+  max-width: 600px;
+  font-size: 18px;
+  line-height: 1.8;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
+.download {
+  flex-direction: column;
+  gap: 2px;
+  min-height: 60px;
+  padding: 8px 32px;
+  font-size: 17px;
+}
+
+.downloadNote {
+  font-weight: 400;
+  font-size: 12px;
+  opacity: 0.9;
+}
+
+.source {
+  min-height: 60px;
+  padding: 0 28px;
+}
+
+.facts {
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--muted);
+}
+
+.facts strong {
+  font-family: var(--font-latin);
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.demo {
+  width: 100%;
+  max-width: 880px;
+  margin-top: 32px;
+}
+
+/* できること */
+.features {
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.featuresInner {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 96px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 80px;
+}
+
+.featuresTitle {
+  font-size: 40px;
+  font-weight: 900;
+  text-align: center;
+}
+
+.feature {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 32px 64px;
+}
+
+/* 折り返したときも、説明が例の上に来るようにする */
+.featureReversed {
+  flex-wrap: wrap-reverse;
+}
+
+.featureText {
+  flex: 1 1 380px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.featureText h3 {
+  font-size: 30px;
+  font-weight: 900;
+  line-height: 1.35;
+}
+
+.featureText p {
+  font-size: 16px;
+  line-height: 1.9;
+  color: var(--muted);
+}
+
+.example {
+  flex: 1 1 420px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 32px;
+  background: var(--bg);
+  border-radius: 8px;
+}
+
+.keys {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  color: var(--muted);
+}
+
+.typo {
+  color: var(--accent-text);
+  text-decoration: underline wavy var(--accent-soft);
+}
+
+.converted {
+  font-size: 30px;
+  font-weight: 700;
+}
+
+.dictionary {
+  gap: 10px;
+}
+
+.word {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 14px;
+  background: var(--card);
+  border-radius: 4px;
+  font-size: 18px;
+}
+
+.caption {
+  padding-top: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.more {
+  font-size: 15px;
+  line-height: 1.8;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* 安心して使う */
+.privacy {
+  background: var(--accent);
+  color: #FFF8E8;
+}
+
+.privacyInner {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 96px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+}
+
+.privacyInner h2 {
+  font-size: clamp(34px, 8vw, 48px);
+  line-height: 1.3;
+  font-weight: 900;
+}
+
+.promises {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 32px;
+}
+
+.promise {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 20px;
+  border-top: 1px solid #C98A85;
+}
+
+.promise h3 {
+  font-size: 19px;
+  font-weight: 700;
+}
+
+.promise p {
+  font-size: 15px;
+  line-height: 1.8;
+  color: #F6DCD7;
+}
+
+/* 入れ方 */
+.install {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 96px 24px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 48px;
+}
+
+.steps {
+  flex: 1 1 420px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.steps ol {
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.step {
+  display: flex;
+  gap: 18px;
+}
+
+.stepNumber {
+  flex: 0 0 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel);
+  color: #FFF8E8;
+  border-radius: 4px;
+  font-family: var(--font-latin);
+  font-weight: 800;
+  font-size: 18px;
+}
+
+.stepText {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stepTitle {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.stepNote {
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+
+.latestColumn {
+  flex: 1 1 380px;
+  min-width: 0;
+  align-self: flex-start;
+}
+
+.latest {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 28px;
+  background: var(--surface);
+  border: 1.5px solid var(--ink);
+  border-radius: 8px;
+}
+
+.latestLabel {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.latestVersion {
+  font-family: var(--font-latin);
+  font-weight: 800;
+  font-size: 44px;
+  line-height: 1;
+}
+
+.latestNote {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.downloads {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.downloads strong {
+  font-family: var(--font-latin);
+  font-size: 22px;
+  color: var(--ink);
+}
+
+.caution {
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--muted);
+}
+
+/* 更新情報 */
+.news {
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+
+.newsInner {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 88px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.allNews {
+  align-self: flex-start;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+/* よくある質問 */
+.questions {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 88px 24px 104px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.questionGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 32px 48px;
+}
+
+.question {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.question h3 {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.question p {
+  font-size: 15px;
+  line-height: 1.8;
+  color: var(--muted);
+}
+
+@media (max-width: 480px) {
+  .hero {
+    padding-top: 56px;
+  }
+
+  .example {
+    padding: 24px;
+  }
+
+  .keys {
+    font-size: 16px;
+  }
+
+  .converted {
+    font-size: 24px;
+  }
+}

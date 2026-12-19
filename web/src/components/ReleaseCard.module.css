@@ -1,0 +1,129 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 28px;
+  background: var(--card);
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  box-shadow: 0 var(--depth) 0 var(--shadow-ink);
+}
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.version {
+  font-family: var(--font-latin);
+  font-weight: 800;
+  font-size: 30px;
+  line-height: 1;
+}
+
+.latest {
+  padding: 3px 8px;
+  background: var(--accent);
+  color: #FFF8E8;
+  border-radius: 3px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.date {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.summary {
+  font-size: 16px;
+  line-height: 1.8;
+}
+
+.files {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: var(--bg);
+  border-radius: 8px;
+}
+
+.platform {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.os {
+  flex: 0 0 88px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.file,
+.file:hover {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 14px;
+  background: var(--card);
+  border: 1.5px solid var(--ink);
+  border-radius: 6px;
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.format {
+  padding: 2px 6px;
+  background: var(--panel);
+  color: #FFF8E8;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.size {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.proofs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding-top: 4px;
+  font-size: 13px;
+}
+
+.body {
+  overflow: hidden;
+}
+
+/* 下の余白も padding で中に入れて、高さと一緒に開け閉めする */
+.bodyInner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0 18px;
+  border-top: 1px dashed var(--line);
+}
+
+.github {
+  align-self: flex-start;
+  padding-top: 8px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.toggle {
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 14px;
+}

@@ -7,7 +7,8 @@
 ## リリースに載せる一文(使う人向け。載せないなら「なし」)
 
 <!-- feat: と fix: の PR は、ここに書く。リリースの説明文の「新しいもの」「直したもの」に、そのまま入る。
-     書き方は docs/release-notes/README.md。docs:・ci:・test: などは「なし」でよい。 -->
+     書き方は docs/release-notes/README.md。docs:・ci:・test: などは「なし」でよい。
+     feat:・fix:・perf: で空だと、検査(attribution)が赤になる。載せないときは「なし」とだけ書く。 -->
 
 ## 気をつけてほしいこと(この版で、使う人に知らせたい注意があるときだけ)
 

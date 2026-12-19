@@ -29,3 +29,22 @@ jobs:
             echo "::error::コミットか PR の本文に、Claude の表記があります。取り除いてください"
             exit 1
           fi
+      # リリースの説明文は、PR の「リリースに載せる一文」と「気をつけてほしいこと」の欄から作る(docs/release.md)。
+      # feat:・fix:・perf: の PR に一文があるか、どの PR でも「なし(…)」のような、載ってしまう書き方がないかを確かめる。
+      # 本文を直すと(edited)、すぐ動き直す。依存を更新するボットの PR は見ない
+      - name: リリースの説明文に載る欄を確かめる
+        if: github.event.pull_request.user.type != 'Bot'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # 確かめる仕組みは、PR の側ではなく、main(base)にあるものを使う。まだ main にないとき(この仕組みを足す PR)だけ、PR の側を使う
+          dir="$RUNNER_TEMP/release-scripts"
+          mkdir -p "$dir"
+          for f in check-sentence.sh pr-section.sh test-check-sentence.sh; do
+            git show "$BASE:scripts/release/$f" > "$dir/$f" 2>/dev/null || cp "scripts/release/$f" "$dir/$f"
+          done
+          chmod +x "$dir"/*.sh
+          bash "$dir/test-check-sentence.sh"
+          printf '%s' "$BODY" | "$dir/check-sentence.sh" "$TITLE"

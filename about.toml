@@ -19,6 +19,8 @@ accepted = [
     "Unlicense",
     "0BSD",
     "CC0-1.0",
+    # MIT より条件がゆるいもの(著作権表示も要らない)。aws-lc-sys の一部(持ち主の許可、2026-12-18)
+    "MIT-0",
 ]
 
 # MPL-2.0 の option-ext は、ビルド中に動くマクロ(rust-embed)が使うだけで、配る exe には入らない。

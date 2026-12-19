@@ -18,7 +18,7 @@
 #  - 終わったあとで、昇格する前の、本人のプロセスで、選択中の入力メソッドの記録を確かめる。使えないものを指していれば、
 #    注意(終了コード 2)にして、復旧の案内を出す
 #  - -Clean は、登録が消えたときだけ行う。サーバーの実行ファイルを消すので、先に、本人のサーバーを止める
-#  - 登録が消えたら、ログオンのときの起動(タスクスケジューラの \KinaMoci\ と、HKCU の Run)を外して、サーバーを止める。設定(%APPDATA%\KinaMoci)は消さない
+#  - 登録が消えたら、更新の確かめの登録(HKLM の Run、kinamoci: のリンク、通知のアプリの名前)と、ログオンのときの起動(タスクスケジューラの \KinaMoci\ と、HKCU の Run)を外して、サーバーを止める。設定(%APPDATA%\KinaMoci)は消さない
 #
 # 終了コード: 0 = 消えた / 1 = 失敗(登録が残った、など)/ 2 = 消えたが、選択中の入力メソッドの記録に注意がある
 # -Report で昇格した側だけは、親に結果を伝えるために、3 = 登録が残った / 16 以上 = 消えたが注意がある(下の $ElevatedWarnings の和)
@@ -50,7 +50,7 @@ $errorCode = 'unknown'
 $warnings = @()
 function Add-Warning([string]$code) { if ($script:warnings -notcontains $code) { $script:warnings += $code } }
 # 昇格した側の注意は、終了コードで親に伝える(インストール先を消すので、ファイルは置かない)
-$ElevatedWarnings = [ordered]@{ leftover = 1; task = 2; startmenu = 4; entry = 8 }
+$ElevatedWarnings = [ordered]@{ leftover = 1; task = 2; startmenu = 4; entry = 8; update = 16 }
 
 $elevatedLog = Join-Path (Get-InstallRoot) 'uninstall.log'
 if ($Report) {
@@ -241,6 +241,11 @@ try {
     catch {
         Write-Host "ログオンのときの起動のタスクを消せませんでした: $_(タスクスケジューラの KinaMoci フォルダから消してください)" -ForegroundColor Yellow
         Add-Warning 'task'
+    }
+    try { if (Unregister-UpdateCheck) { Write-Host '更新の確かめの登録を外しました。'; Send-Report 'LOG' 'update-removed' } }
+    catch {
+        Write-Host "更新の確かめの登録を消せませんでした: $_" -ForegroundColor Yellow
+        Add-Warning 'update'
     }
 
     if ($Clean) {

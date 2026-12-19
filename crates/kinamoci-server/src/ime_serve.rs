@@ -56,6 +56,8 @@ fn to_core_key(key: ime::Key) -> session::Key {
         W::PageUp => C::PageUp,
         W::PageDown => C::PageDown,
         W::ToggleMode => C::ToggleMode,
+        W::Henkan => C::Henkan,
+        W::Muhenkan => C::Muhenkan,
         W::F7 => C::F7,
         // 知らないキーは、文字の出ないキーとして扱う
         W::Other | W::Unknown => C::Other,
@@ -102,6 +104,20 @@ fn to_space_width(width: settings::SpaceWidth) -> session::SpaceWidth {
     match width {
         settings::SpaceWidth::Follow => session::SpaceWidth::FollowMode,
         settings::SpaceWidth::Half => session::SpaceWidth::Half,
+    }
+}
+
+fn to_key_bindings(keys: settings::Keys) -> session::KeyBindings {
+    let assign = |assign| match assign {
+        settings::KeyAssign::ImeOn => session::KeyAssign::ImeOn,
+        settings::KeyAssign::ImeOff => session::KeyAssign::ImeOff,
+        settings::KeyAssign::Toggle => session::KeyAssign::Toggle,
+        settings::KeyAssign::None => session::KeyAssign::None,
+    };
+    session::KeyBindings {
+        henkan: assign(keys.henkan),
+        muhenkan: assign(keys.muhenkan),
+        ctrl_space: assign(keys.ctrl_space),
     }
 }
 
@@ -298,6 +314,7 @@ impl ImeConnection {
                 Some(s) => {
                     // 入力していないときの Space の幅は、設定で変わるので、聞かれるたびに合わせる
                     s.set_space_width(to_space_width(state.conversion_settings().space_width));
+                    s.set_key_bindings(to_key_bindings(state.key_settings()));
                     s.set_page_size(state.window_look().page_size.into());
                     ok(
                         id,
@@ -316,6 +333,7 @@ impl ImeConnection {
                     let conversion = state.conversion_settings();
                     s.set_live(to_live_options(conversion));
                     s.set_space_width(to_space_width(conversion.space_width));
+                    s.set_key_bindings(to_key_bindings(state.key_settings()));
                     s.set_prediction(conversion.prediction);
                     s.set_typo_absorption(conversion.typo_absorption);
                     if let Some(engine) = engine.as_deref() {
@@ -331,8 +349,9 @@ impl ImeConnection {
                     if conversion.prediction {
                         state.ensure_prediction_ready();
                     }
+                    let before = s.mode();
                     let out = s.send_key(&to_core_event(&params), engine.as_deref());
-                    let toggled = params.key == ime::Key::ToggleMode && out.consumed;
+                    let toggled = s.mode() != before;
                     let register = s.take_register();
                     state.record_typo_events(&s.take_typo_events());
                     let mut wire = reply_of(s, out, &look);
@@ -1273,5 +1292,53 @@ mod tests {
         let status = state.status();
         assert_eq!(status.engine, EngineState::Running);
         assert_eq!(status.dictionaries[0].id, "mini");
+    }
+
+    #[test]
+    fn assigned_keys_follow_the_settings_and_carry_the_popup_only_when_the_mode_changes() {
+        let dir = std::env::temp_dir().join(format!("kinamoci-server-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let press = |keys: &str, key: Key, ctrl: bool| {
+            let text = format!(r#"{{"format":"kinamoci-settings","version":1,"keys":{keys}}}"#);
+            std::fs::write(&path, text).unwrap();
+            let state = ServerState::new("1", Some(path.clone()));
+            let params = KeyParams {
+                session: 1,
+                key,
+                modifiers: Modifiers {
+                    ctrl,
+                    ..Modifiers::default()
+                },
+                no_learning: false,
+            };
+            let responses = run(
+                &state,
+                &[
+                    hello(),
+                    Request::CreateSession,
+                    Request::TestKey(params),
+                    Request::SendKey(params),
+                ],
+            );
+            let out = output(&responses[3]);
+            assert_eq!(result_of(&responses[2])["eaten"], out.consumed);
+            (out.consumed, out.mode.unwrap(), out.mode_popup.is_some())
+        };
+        let (on, off) = (ime::Mode::Hiragana, ime::Mode::Direct);
+        // 既定(ひらがなで始まる)
+        assert_eq!(press("{}", Key::Henkan, false), (true, on, false));
+        assert_eq!(press("{}", Key::Muhenkan, false), (true, off, true));
+        assert_eq!(press("{}", Key::Space, true), (false, on, false));
+        // 設定で変える
+        assert_eq!(
+            press(r#"{"muhenkan":"none"}"#, Key::Muhenkan, false),
+            (false, on, false)
+        );
+        assert_eq!(
+            press(r#"{"ctrl_space":"toggle"}"#, Key::Space, true),
+            (true, off, true)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

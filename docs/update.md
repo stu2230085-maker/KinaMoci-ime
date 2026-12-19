@@ -1,0 +1,83 @@
+# 更新の確かめと、更新の通道(0.6.0)
+
+**状態:** 部品(`kinamoci-update`)、先行版の出し方、設定画面の `--check-update`・通知・`--link`、インストーラーの登録、設定画面の「更新」のページまでできた。実機での確かめは、これから。
+
+## 決まり(持ち主の決定、2026-12-17)
+
+- 更新を確かめるのは、設定画面のプログラム(`kinamoci-settings.exe`)だけ。IME 本体(DLL・サーバー)は、ネットにつながない
+- 読むのは GitHub のリリースの一覧(`api.github.com/repos/Ya-hari/KinaMoci-ime/releases`)と、添付のファイルだけ。こちらから送るものはない(GitHub には、つないだことと IP アドレスが届く)
+- 既定は「確かめる」。設定で「確かめない」を選べる。インストーラーにも「更新を確かめる」のチェック欄(最初からオン)を置く
+- 確かめるのは、サインインしたとき(1 日 1 回まで、画面を出さない `--check-update`)と、設定画面を開いたとき
+- 新しい版があれば、Windows の通知で 1 回だけ知らせる。打っている最中には出さない。「あとで」を押したら、次の版まで知らせない
+- 入れるのは、持ち主が設定画面で押したときだけ。ダウンロードした setup.exe は、ハッシュと来歴の証明で本物かを確かめてから動かす
+- 通知のボタンは `kinamoci:` のリンク。受け付けるのは「開く」(`kinamoci:open?v=<版>`)と「あとで」(`kinamoci:later?v=<版>`)だけ
+- 通道は Stable(既定)・Beta・Alpha。Beta と Alpha は、手で動かすワークフロー(`prerelease.yml`)から、GitHub の「先行リリース」として出す。release-please は Stable だけ
+
+## 部品: `crates/kinamoci-update`
+
+画面はない。設定画面が使う。
+
+| 中身 | すること |
+|---|---|
+| `check` | リリースの一覧を読み、今の版より新しく、通道で認められ、添付がそろっている版のうち、いちばん新しいものを選ぶ。古い版には戻さない |
+| `download_and_verify` | `<置き場所>\<版>\` に setup.exe をダウンロードし、`SHA256SUMS.txt` のハッシュと、証明の束(`KinaMoci-<版>.sigstore.json`)で確かめる。通らなければ消す。setup.exe は動かさない |
+| `State` | `update-state.json` に、確かめた時刻・見つけた版・知らせた版・「あとで」の版を書く。1 日 1 回、同じ版は 1 回 |
+| `parse_link` | `kinamoci:` のリンクを読む。決まりの外のものは何もしない |
+| `current_version` | 今の版(Cargo の版)。先行版のビルドでは、`scripts/release/set-version.sh` が `0.6.0-beta.1` などに替える |
+
+- **版の順:** semver の順(`0.6.0-alpha.3` < `0.6.0-beta.1` < `0.6.0`)。先行版の印は `alpha.N` と `beta.N` だけを認める
+- **通道:** Stable は正式な版だけ、Beta は正式と Beta、Alpha は全部
+- **添付:** URL が `https://github.com/Ya-hari/KinaMoci-ime/releases/download/<タグ>/<名前>` のものだけを使う。先行版の印と、GitHub の「先行リリース」の印が食い違うリリースは使わない
+- **つなぎ方:** WinHTTP(Windows のプロキシの設定に従う。TLS 1.2・1.3)。読んでよい相手は `api.github.com` と `github.com` だけ(添付のファイルは、GitHub の中で別の場所に転送される)
+- **本物かの確かめ:** `sigstore-verify`(Apache-2.0)。鍵の一覧(sigstore の trusted root)は部品に入っているものを使い、ネットから取り直さない。作り手は、このリポジトリの `release.yml` か `prerelease.yml` で、`refs/heads/main` から動いたものだけ
+- **鍵が古いとき:** 知らない公開の記録・証明書をたどれない、のときは `suggests_manual_install()` が真になる。画面は、ファイルを消したうえで「手で入れてください」とリリースのページを案内する。偽物の恐れ(ハッシュ・作り手・署名が合わない)と、どちらでもファイルは使わない
+- **暗号の部品:** `aws-lc-sys` は 0.39 以上(OpenSSL のライセンスが外れた版)。Windows x64 で NASM がないときは、aws-lc に入っている組み立て済みのアセンブリを使う(`prebuilt-nasm`)
+
+手で試す: `cargo run -p kinamoci-update --example check -- 0.5.0 stable <置き場所>`(0.5.0 のつもりで確かめ、0.5.1 をダウンロードして確かめる。setup.exe は動かさない)。
+
+## 設定画面の引数(`src/update_check.rs`)
+
+どちらも、1 つ目の引数のときだけ受け付ける。ほかの引数(`--uninstall` など)より先に調べる。
+
+- **`--check-update`**: `HKCU\Software\KinaMoci` の `UpdateCheck` が 0 なら、つながずに終わる(値がなければ確かめる)。通道は `settings.json` の `update.channel`(なければ Stable)。流れは `kinamoci_update::background::run`
+  - 1 日 1 回。一覧を読めなかったときは、確かめた時刻を書かない(次のサインインで、また確かめる)
+  - 新しい版があれば、キーボードとマウスが 10 秒止まるまで待ってから、通知を出す(`Ya-hari.KinaMoci` の ID で)。30 分たっても打ち続けていたら、今回は出さない
+  - 通知を出せなかったときも、確かめた時刻を書かない。1 日たっていなくても、次のサインインで、また確かめて知らせる
+  - 通知を出せた版だけを「知らせた」と記録する。記録は、通知のあとに読み直してから書く(通知の間に押された「あとで」を残すため)
+- **`--link <リンク>`**: 2 つ目の引数だけを `parse_link` で読み、残りは捨てる。読めないリンクは何もしない
+  - 「開く」: 設定画面の「更新」のページを開く。リンクからは、入れる操作はできない
+  - 「あとで」: その版を `update-state.json` の「あとで」に書く。次の版まで知らせない
+
+## 設定画面の「更新」のページ(`src/update_page.rs`)
+
+- **更新を確かめる**: `UpdateCheck` を読み書きする。オフのときは、自分からはつながない。「確かめる」と「ダウンロードして入れる」は、押したときだけつなぐので、オフでも使える
+- **知らせる版**: Stable・Beta・Alpha。`settings.json` の `update.channel` に書く([settings.md](settings.md))。変えただけでは、つながない
+- **今すぐ確かめる**: 1 日 1 回の決まりに関係なく確かめ、確かめた時刻も書く
+- **設定画面を開いたとき**: 確かめる設定で、前の確かめから 1 日たっていれば確かめる。サインインのときの確かめと、合わせて 1 日 1 回。Windows の通知は出さない
+- **見つけた版は `update-state.json` に残す。** 同じ日に開き直しても、つながずに案内を出せる。もう入れた版と、今の通道で知らせない版は出さない
+- **案内**: 左の一覧の「更新」に印、ホームの先頭に 1 行。「あとで」を押した版は、どちらも出さない(「更新」のページには残る)
+- **新しい版の説明**: リリースの説明文の、はじめの文と「新しいもの」「直したもの」「気をつけてください」、Alpha なら「(前のタグ)からの変更」も出す(見出しは `scripts/release/` の `build-notes.sh`・`prerelease-notes.sh` と合わせる。食い違うとテストが落ちる)。残りは「GitHub で見る」。欄の高さは決まっていて、長ければその中でスクロールする
+- **ダウンロードして入れる**: 1 回押すと、ダウンロードし、ハッシュと来歴で確かめ、通ったときだけ setup.exe を動かす。途中で設定画面を閉じると、やめる。確かめられなければファイルを消し、鍵が古いときだけ、手で入れるように案内する
+- **古い setup.exe**: 設定画面を開いたとき、`updates\` の中の、今入っている版以下のフォルダを消す。使用中で消せなければ、次に開いたときに消す
+
+## インストーラーが登録するもの
+
+`install.ps1` が登録し、`uninstall.ps1` が外す(`scripts/windows/appentry.ps1`)。3 つの登録は、管理者で書く全員用。確かめるかどうかは、本人用。
+
+| 場所 | 中身 |
+|---|---|
+| `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run` の `KinaMociUpdateCheck` | `"<設定画面>" --check-update`。サインインのときに動く |
+| `HKLM\SOFTWARE\Classes\kinamoci` | `kinamoci:` のリンク。`"<設定画面>" --link "%1"` |
+| `HKLM\SOFTWARE\Classes\AppUserModelId\Ya-hari.KinaMoci` | 通知に出すアプリの名前(KinaMoci)とアイコン。通知を出すときの ID は `Ya-hari.KinaMoci` |
+| `HKCU\Software\KinaMoci` の `UpdateCheck`(DWORD) | 1 = 確かめる、0 = 確かめない。**値がなければ「確かめる」** |
+
+設定画面の側の決まり:
+
+- **`UpdateCheck` が、ただ 1 つの設定。** インストーラーのチェック欄と、設定画面の「確かめない」は、どちらもこの値を読み書きする(設定画面の `settings.json` には置かない。2 か所にあると食い違う)
+- **`--check-update` は、最初に `UpdateCheck` を見る。** 0 なら、つながず、すぐ終わる。Run の登録は、オフでも残る(設定画面でオンに戻すときに、管理者の確認が要らないように)。画面は出さない
+- **`--link` は、1 つ目の引数のときだけ受け付け、2 つ目だけを `parse_link` で読み、残りは捨てる。** ほかの引数(`--uninstall`、`--register-word`、`--page`)より先に調べる。リンクはどのアプリからも開けるので、引用符を入れて引数を足されることがある
+- ダウンロードした setup.exe の置き場所は `%LOCALAPPDATA%\KinaMoci\updates\<版>\`、記録は `%LOCALAPPDATA%\KinaMoci\update-state.json`。解除で「学習の記録なども消す」を選ぶと、どちらも消える。`UpdateCheck` は、ほかの設定と同じく残る
+
+## これから
+
+- 実機での確かめ(通知、リンク、「更新」のページから入れるところまで)

@@ -15,6 +15,13 @@ $UninstallKeyPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\K
 $InstalledScriptNames = @('uninstall.ps1', 'status.ps1', 'common.ps1', 'server.ps1', 'appentry.ps1')
 $RecoveryScriptNames = @('recover.ps1', 'recover.cmd')
 
+# 更新の確かめ(docs/update.md の「インストーラーが登録するもの」)。登録は全員用(管理者で書く)、確かめるかどうかは本人用
+$UpdateRunKeyPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
+$UpdateRunValueName = 'KinaMociUpdateCheck'
+$UpdateLinkKeyPath = 'HKLM:\SOFTWARE\Classes\kinamoci'
+$UpdateAppIdKeyPath = 'HKLM:\SOFTWARE\Classes\AppUserModelId\Ya-hari.KinaMoci'
+$UpdateSettingKeyPath = 'HKCU:\Software\KinaMoci'
+
 function Get-InstallRoot { return Join-Path $env:ProgramFiles 'KinaMoci' }
 
 # 全ユーザーのスタートメニューのフォルダ。
@@ -137,6 +144,44 @@ function Set-StartMenuShortcuts([string]$installRoot, [string]$settingsExe, [str
 
 function Remove-StartMenuShortcuts([string]$folder = (Get-StartMenuFolder)) {
     if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop }
+}
+
+# サインインのときの確かめ・kinamoci: のリンク・通知に出すアプリの名前を登録する(管理者で呼ぶ)。
+# 設定画面がなければ、前の登録を消すだけ(なくなった実行ファイルを指したままにしない)。登録したら $true。
+function Register-UpdateCheck([string]$installRoot, [string]$settingsExe) {
+    if (-not $settingsExe -or -not (Test-Path -LiteralPath $settingsExe)) { [void](Unregister-UpdateCheck); return $false }
+    foreach ($k in $UpdateRunKeyPath, "$UpdateLinkKeyPath\shell\open\command", $UpdateAppIdKeyPath) {
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+    }
+    Set-ItemProperty -Path $UpdateRunKeyPath -Name $UpdateRunValueName -Value "`"$settingsExe`" --check-update"
+    Set-ItemProperty -Path $UpdateLinkKeyPath -Name '(default)' -Value 'URL:KinaMoci'
+    Set-ItemProperty -Path $UpdateLinkKeyPath -Name 'URL Protocol' -Value ''
+    # --link を必ず 1 つ目に置く。リンクに引用符を入れて、ほかの引数を足されても、設定画面は 1 つ目で決める
+    Set-ItemProperty -Path "$UpdateLinkKeyPath\shell\open\command" -Name '(default)' -Value "`"$settingsExe`" --link `"%1`""
+    Set-ItemProperty -Path $UpdateAppIdKeyPath -Name 'DisplayName' -Value 'KinaMoci'
+    $icon = Join-Path $installRoot 'kinamoci.ico'
+    if (Test-Path -LiteralPath $icon) { Set-ItemProperty -Path $UpdateAppIdKeyPath -Name 'IconUri' -Value $icon }
+    return $true
+}
+
+# 上の 3 つを消す(管理者で呼ぶ)。消したものがあれば $true。
+function Unregister-UpdateCheck {
+    $removed = $false
+    $run = Get-ItemProperty -Path $UpdateRunKeyPath -ErrorAction SilentlyContinue
+    if ($run -and ($run.PSObject.Properties.Name -contains $UpdateRunValueName)) {
+        Remove-ItemProperty -Path $UpdateRunKeyPath -Name $UpdateRunValueName -ErrorAction Stop
+        $removed = $true
+    }
+    foreach ($k in $UpdateLinkKeyPath, $UpdateAppIdKeyPath) {
+        if (Test-Path $k) { Remove-Item -Path $k -Recurse -Force -ErrorAction Stop; $removed = $true }
+    }
+    return $removed
+}
+
+# 「更新を確かめる」の選択を書く(本人のプロセスで呼ぶ)。設定画面も、同じ値を読み書きする。値がなければ「確かめる」。
+function Set-UpdateSetting([string]$value) {
+    if (-not (Test-Path $UpdateSettingKeyPath)) { New-Item -Path $UpdateSettingKeyPath -Force | Out-Null }
+    New-ItemProperty -Path $UpdateSettingKeyPath -Name 'UpdateCheck' -Value ([int]($value -eq 'on')) -PropertyType DWord -Force | Out-Null
 }
 
 # インストール先のフォルダを消す(管理者で呼ぶ)。使用中で消せなかったフォルダの一覧を返す。

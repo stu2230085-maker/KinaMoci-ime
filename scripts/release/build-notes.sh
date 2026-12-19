@@ -5,6 +5,8 @@
 #   前のタグを省くと、最新の正式なリリースのタグ。
 #
 # 元(説明は docs/release-notes/README.md):
+#   - 紹介文 … 環境変数 NOTES_INTRO(リリース PR への、持ち主の <!-- kinamoci-notes:intro --> のコメント。
+#       release-notes.yml が渡す)。空なら入れない
 #   - 新しいもの・直したもの … 前のタグからこの版までにマージされた PR の、「リリースに載せる一文」の欄
 #       題が feat: なら「新しいもの」、fix:・perf: なら「直したもの」。欄が空か「なし」なら載せない
 #       (feat:・fix: で欄が空のときは、警告を出す)
@@ -70,6 +72,10 @@ done
 
 echo "# KinaMoci $version"
 echo
+intro=$(printf '%s' "${NOTES_INTRO:-}" | tr -d '\r' | sed -e '/./,$!d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
+if [ -n "$intro" ]; then
+    printf '%s\n\n' "$intro"
+fi
 if [ -n "$new" ]; then
     echo '## 新しいもの'
     echo

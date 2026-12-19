@@ -17,14 +17,46 @@
 流れ:
 
 1. `main` に push があるたびに、release-please のあとで、`release.yml` の `notes` ジョブ(`release-notes.yml`)が、リリース PR の本文の末尾の、印(`kinamoci-notes:begin` と `end`)の間に、下書きを書く。release-please が本文を作り直しても、すぐ書き直す。何度回しても、印は 1 組
-2. **持ち主が、リリース PR の本文(特に下書き)を読む。** それが、リリースの説明文の確認になる(CLAUDE.md)。直したいときは、本文の印の間を直すか、元(PR の欄、`docs/release-notes/`)を直す。印の間を直しても、次の `main` への push で、書き直される。最後に直すのは、マージの直前にする
+2. **持ち主が、リリース PR の本文(特に下書き)を読む。** それが、リリースの説明文の確認になる(CLAUDE.md)。直したいときは、**元を直す**(下の「下書きを直すとき」)。本文の印の間を手で直しても、次の `main` への push で、書き直されて消える
 3. マージすると、リリースができる。`package` ジョブが、リリース PR の下書きを取り出して、リリースの説明文にする。下書きがなければ、警告を出して、release-please の説明文のまま、関わった人を足す
 4. 最後に、公開したファイルを取り直して、ハッシュ(`SHA256SUMS.txt`)と来歴(`gh attestation verify`。添付した束だけでも、このワークフローと `main` からの証明として通ること)、説明文の節(「入れ方」、署名の方針)を確かめる。合わなければ、ワークフローが赤になる
 
 - 手で動かすとき: Actions の「Release notes draft」を実行する(リリース PR の番号は、省いてよい)
 - 作るのは `scripts/release/build-notes.sh <版>`、PR の欄を読むのは `pr-section.sh`、本文に入れるのは `put-notes.sh`、取り出すのは `take-notes.sh`。どれも、GitHub には何も書き込まない(書き込むのはワークフローだけ。書き込み先は、リリース PR の本文と、リリースの説明文だけ)
-- 「新しいもの」「直したもの」は、前のタグからマージされた PR の、「リリースに載せる一文」の欄から集める。`feat:`・`fix:` で欄が空だと、警告が出る
-- 説明の最初の 1〜2 文(「0.5 では…」のような紹介)は、自動では作らない。マージの直前に、リリース PR の本文の下書きへ手で足す(そのあとに `main` への push があると、書き直されて消える)
+- 「新しいもの」「直したもの」は、前のタグからマージされた PR の、「リリースに載せる一文」の欄から集める
+- **欄の検査**: `feat:`・`fix:`・`perf:` の PR で、欄がないか空だと、`attribution` の検査が赤になり、マージできない(`scripts/release/check-sentence.sh`)。載せないときは「なし」とだけ書く(「なし(…)」は、その文が載るので赤)。「気をつけてほしいこと」の欄も、**どの題の PR でも**見る(空でもよいが、「なし(…)」は赤)。本文を直すと、すぐ検査し直す。ボットの PR は見ない。依存の更新(Renovate)の題は `chore(deps):` にしてある(`renovate.json`)
+- 検査の仕組みは、PR の側ではなく、`main` にあるものを使う(PR で検査を書き換えても、その PR には効かない)
+
+### 下書きを直すとき
+
+| 直したいもの | 直し方 |
+|---|---|
+| 「新しいもの」「直したもの」の文 | **元の PR(マージ済みでもよい)の「リリースに載せる一文」の欄を直し**、Actions の「Release notes draft」を手で動かす |
+| 気をつけてください(毎回) | `docs/release-notes/cautions.md` を直す PR(`docs:`)。マージすると作り直される |
+| 気をつけてください(その版だけ) | 元の PR の「気をつけてほしいこと」の欄を直し、「Release notes draft」を手で動かす |
+| 紹介文(「0.5 では…」の 1〜2 文) | リリース PR に、`<!-- kinamoci-notes:intro -->` で始まるコメントを書く(下)。書くと、すぐ作り直される |
+
+- **紹介文のコメント**: 1 行目に `<!-- kinamoci-notes:intro -->`、その下に紹介文。`release-notes.yml` が、持ち主(OWNER)のコメントのうち、この印で始まる最後のものを、下書きの見出しのすぐ下に入れる。コメントを直したときも作り直す。release-please はコメントを書き換えないので、`main` への push でも消えない。紹介文は、基本は持ち主が書く(セッションが書くのは、持ち主が「はい」を付けて頼んだときだけ)
+- リリース PR の本文の印の間を、手で直さない(消えるため)
+
+## 先行版(Alpha・Beta)
+
+正式な版の前に試すための版。Actions の「**Prerelease**」([prerelease.yml](../.github/workflows/prerelease.yml))を、手で動かしたときだけできる。正式な版(release-please)とは別で、CHANGELOG や `Cargo.toml` は変えない。
+
+| 入力 | 意味 |
+|---|---|
+| 通道 | `alpha` か `beta` |
+| 次の正式な版 | `0.6.0` など。空なら、開いているリリース PR の版 |
+| 公開する | 印を付けると、タグ `v0.6.0-alpha.1` と GitHub の「先行リリース」を作る。付けなければ、作るだけ(実行の画面に 7 日残る) |
+
+- **「公開する」は、リリースの公開とタグの作成なので、1 回ごとに持ち主が決める**(CLAUDE.md)。セッションが動かしてよいのは、印を付けない「作るだけ」
+- 公開できるのは `main` からだけ。来歴の証明が、`main` から作ったものだけを認めるため
+- **版の名前**: 末尾の数は、同じ種類のいちばん大きい数 + 1(`scripts/release/next-prerelease.sh`)。もう出した正式な版以下の先行版と、beta を出したあとの alpha は作らない(更新の確かめで、古い版として扱われるため)
+- **ビルドの中の版**: ビルドの直前に、その場の `Cargo.toml` と `Cargo.lock` の版を書き換える(`scripts/release/set-version.sh`。コミットしない)。実行ファイルのプロパティの文字の版・設定画面・「アプリと機能」に `0.6.0-alpha.1` と出る。数字の版は `0.6.0`
+- **作り方**は正式な版と同じ手順([build-package](../.github/actions/build-package/action.yml))。ハッシュ・来歴の証明・証明の束も同じように付ける。公開したあとで取り直して確かめる
+- **説明文**(`scripts/release/prerelease-notes.sh`): beta は、前の正式な版からの「リリースに載せる一文」。alpha は、前のタグからのコミットの題。どちらも先頭に「先行版です」の注意が入る
+- GitHub の「最新のリリース」は正式な版のまま。release-please は、`.release-please-manifest.json` の版と同じタグだけを見るので、先行版のタグがあっても次の版は変わらない
+- 正式な版に戻すときは、正式な版の `setup.exe` を上書きで入れる
 
 ## 説明文の「この版に関わった人」
 
@@ -45,7 +77,7 @@ scripts/release/insert-contributors.sh notes.md contributors.md > notes-new.md
 
 英単語の辞書パック(`english.kmdic`)は、リリースのビルドで、EJDict-hand を取得して作る(`scripts/fetch/ejdict.sh` → `kinamoci-dictool import-ejdict` → `build-pack`)。活用形と、自作の技術用語(`data/english/terms.txt`)も入るので、`build-pack` には `--source ejdict --source kinamoci-terms` の 2 つを渡す。版は `sources.toml` のコミットの SHA で固定し、sha256 を確かめるので、毎回同じものになる。作り方は [english-pack.md](english-pack.md)。
 
-言語モデル(`lm.kmlm`)は、ここでは作らない。モデル専用のリリース `lm-v1` から取得して、SHA-256 を照合してから入れる([corpus.md](corpus.md) の「配るモデル」。値は `release.yml` にもある)。
+言語モデル(`lm.kmlm`)は、ここでは作らない。モデル専用のリリース `lm-v1` から取得して、SHA-256 を照合してから入れる([corpus.md](corpus.md) の「配るモデル」。値は、ビルドの手順 [build-package](../.github/actions/build-package/action.yml) にもある)。
 
 版は、`Cargo.toml` の `workspace.package.version` と、`Cargo.lock` の KinaMoci の crate を、release-please が書き換える。
 

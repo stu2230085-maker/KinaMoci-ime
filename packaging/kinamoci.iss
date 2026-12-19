@@ -17,6 +17,8 @@
   #error PackageDir を指定してください
 #endif
 
+#define NumericVersion (Pos("-", AppVersion) > 0 ? Copy(AppVersion, 1, Pos("-", AppVersion) - 1) : AppVersion)
+
 [Setup]
 AppName=KinaMoci
 AppVersion={#AppVersion}
@@ -27,9 +29,10 @@ AppCopyright=Copyright (c) ya-hari
 VersionInfoProductName=KinaMoci
 VersionInfoDescription=KinaMoci セットアップ
 VersionInfoCopyright=Copyright (c) ya-hari
-VersionInfoVersion={#AppVersion}
+; 数字の欄には、先行版の「-alpha.1」などを入れられない。文字の欄(TextVersion)には、そのまま入れる
+VersionInfoVersion={#NumericVersion}
 VersionInfoTextVersion={#AppVersion}
-VersionInfoProductVersion={#AppVersion}
+VersionInfoProductVersion={#NumericVersion}
 VersionInfoProductTextVersion={#AppVersion}
 OutputBaseFilename=KinaMoci-{#AppVersion}-setup
 PrivilegesRequired=lowest
@@ -59,6 +62,8 @@ japanese.TaskLogonStart=ログオン時に KinaMoci のサーバーを起動す�
 english.TaskLogonStart=Start the KinaMoci server when I sign in (if off, it starts when you begin typing; until then, conversion may not work in places such as the search box)
 japanese.TaskStartMenu=スタートメニューに「KinaMoci の設定」を登録する(「KinaMoci の復旧」は常に登録します)
 english.TaskStartMenu=Add "KinaMoci Settings" to the Start menu (the recovery shortcut is always added)
+japanese.TaskUpdateCheck=更新を確かめる(新しい版が出たら知らせます。GitHub のリリース一覧を読むだけで、打った内容などは送りません)
+english.TaskUpdateCheck=Check for updates (tells you when a new version is out; it only reads the release list on GitHub and sends nothing you type)
 
 japanese.AdminWarning=管理者として起動されています。ふつうは、ダブルクリックでそのまま起動してください(必要なときに、昇格を求めます)。%n%nこのまま続けますか?
 english.AdminWarning=Setup was started as administrator. Normally, just double-click it; it asks for permission when needed.%n%nContinue anyway?
@@ -122,6 +127,10 @@ japanese.LogShortcutRecovery=登録: スタートメニューの「KinaMoci の�
 english.LogShortcutRecovery=Added to the Start menu: recovery
 japanese.LogShortcutSettings=登録: スタートメニューの「KinaMoci の設定」
 english.LogShortcutSettings=Added to the Start menu: settings
+japanese.LogUpdateOn=設定: 更新を確かめる
+english.LogUpdateOn=Set: check for updates
+japanese.LogUpdateOff=設定: 更新は確かめない
+english.LogUpdateOff=Set: do not check for updates
 japanese.LogServerRunning=確認: サーバーが動いています
 english.LogServerRunning=Check: the server is running
 japanese.LogWarning=注意: %1
@@ -162,6 +171,8 @@ japanese.WarnEntry=「インストールされているアプリ」に登録で�
 english.WarnEntry=KinaMoci could not be added to Installed apps.
 japanese.WarnStartMenu=スタートメニューに登録できませんでした。
 english.WarnStartMenu=The Start menu shortcuts could not be created.
+japanese.WarnUpdate=更新の確かめを設定できませんでした。
+english.WarnUpdate=Checking for updates could not be set up.
 
 japanese.Finished=KinaMoci を登録しました。Win+Space で「日本語 - KinaMoci」を選んで使います。%n%n開いているアプリは、開き直すと新しい版になります。タスクバーや検索などは、次にサインインしたときに新しくなります。%n%n既定の入力方式は、変えていません。解除は「設定 > アプリ > インストールされているアプリ」からできます。
 english.Finished=KinaMoci is registered. Press Win+Space and choose KinaMoci under Japanese.%n%nReopen an app to use this version in it. The taskbar and Search switch the next time you sign in.%n%nYour default input method was not changed. You can remove KinaMoci from Settings > Apps > Installed apps.
@@ -174,6 +185,7 @@ english.OpenUsage=Open the usage guide (in Japanese)
 ; IME の登録そのものは、選べない(このウィザードの目的なので)
 Name: "logonstart"; Description: "{cm:TaskLogonStart}"
 Name: "startmenu"; Description: "{cm:TaskStartMenu}"
+Name: "updatecheck"; Description: "{cm:TaskUpdateCheck}"
 
 [Files]
 Source: "{#PackageDir}\*"; DestDir: "{tmp}\pkg"; Flags: dontcopy recursesubdirs
@@ -230,11 +242,11 @@ begin
 end;
 
 { 入れ直すときは、前の選択にしておく(install.ps1 が「アプリと機能」の項目に残す) }
-procedure PresetTask(const Value, Task: String);
+procedure PresetTask(const RootKey: Integer; const Key, Value, Task: String);
 var
   Stored: Cardinal;
 begin
-  if RegQueryDWordValue(HKLM64, UninstallKey, Value, Stored) and (Stored = 0) then
+  if RegQueryDWordValue(RootKey, Key, Value, Stored) and (Stored = 0) then
     WizardSelectTasks('!' + Task);
 end;
 
@@ -303,6 +315,8 @@ begin
     'entry': Name := 'LogEntry';
     'shortcut-recovery': Name := 'LogShortcutRecovery';
     'shortcut-settings': Name := 'LogShortcutSettings';
+    'update-on': Name := 'LogUpdateOn';
+    'update-off': Name := 'LogUpdateOff';
     'server-running': Name := 'LogServerRunning';
   else
     exit;
@@ -328,6 +342,7 @@ begin
   else if S = '##WARN taskdisabled' then Warn('WarnTaskDisabled')
   else if S = '##WARN entry' then Warn('WarnEntry')
   else if S = '##WARN startmenu' then Warn('WarnStartMenu')
+  else if S = '##WARN update' then Warn('WarnUpdate')
   else if S = '##ERROR files' then ErrorText := CustomMessage('ErrorFiles')
   else if S = '##ERROR space' then ErrorText := CustomMessage('ErrorSpace')
   else if S = '##ERROR noime' then ErrorText := CustomMessage('ErrorNoIme')
@@ -376,7 +391,8 @@ begin
     { 画面のないインストールで /TASKS の指定がなければ、渡さない(install.ps1 が、前の選択を引き継ぐ) }
     if (not WizardSilent) or HasTasksParameter() then
       Params := Params + ' -LogonStart ' + OnOff(WizardIsTaskSelected('logonstart')) +
-        ' -StartMenu ' + OnOff(WizardIsTaskSelected('startmenu'));
+        ' -StartMenu ' + OnOff(WizardIsTaskSelected('startmenu')) +
+        ' -UpdateCheck ' + OnOff(WizardIsTaskSelected('updatecheck'));
     { 出力を読むので、PowerShell の窓は出ない。作業フォルダは system32 にする(起動したサーバーが、一時フォルダを開いたままにしないように) }
     if not ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, ExpandConstant('{sys}'),
       SW_SHOWNORMAL, ewWaitUntilTerminated, InstallCode, @OnOutput) then
@@ -402,8 +418,10 @@ begin
   if (CurPageID = wpSelectTasks) and not TasksPreset and not HasTasksParameter() then
   begin
     TasksPreset := True;
-    PresetTask('KinaMociLogonStart', 'logonstart');
-    PresetTask('KinaMociStartMenu', 'startmenu');
+    PresetTask(HKLM64, UninstallKey, 'KinaMociLogonStart', 'logonstart');
+    PresetTask(HKLM64, UninstallKey, 'KinaMociStartMenu', 'startmenu');
+    { 「更新を確かめる」は本人の設定(設定画面と同じ値) }
+    PresetTask(HKCU, 'Software\KinaMoci', 'UpdateCheck', 'updatecheck');
   end;
   { 失敗の画面。上に理由、下に、それまでの記録 }
   if (CurPageID = wpPreparing) and (ErrorText <> '') then

@@ -1,0 +1,138 @@
+/* Markdown から作った本文 */
+.prose {
+  overflow-wrap: anywhere;
+}
+
+.prose code {
+  font-family: var(--font-mono);
+  font-size: 0.87em;
+  background: var(--bg);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.prose pre {
+  margin: 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  line-height: 1.6;
+}
+
+.prose pre code {
+  padding: 0;
+  background: none;
+  overflow-wrap: normal;
+}
+
+.prose hr {
+  width: 100%;
+  margin: 12px 0;
+  border: none;
+  border-top: 1px solid var(--line);
+}
+
+.prose :global(.table) {
+  overflow-x: auto;
+}
+
+.prose table {
+  border-collapse: collapse;
+  font-size: 0.93em;
+}
+
+.prose th,
+.prose td {
+  min-width: 5em;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.prose th {
+  background: var(--surface);
+}
+
+/* 更新情報のカードの中 */
+.release {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 15px;
+  line-height: 1.85;
+}
+
+.release :is(h4, h5, h6) {
+  margin-top: 16px;
+  font-size: 16px;
+  font-weight: 900;
+}
+
+.release :is(h5, h6) {
+  margin-top: 8px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.release :is(ul, ol) {
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 使い方とプライバシーポリシー */
+.document {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-size: 16px;
+  line-height: 1.9;
+}
+
+.document code {
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.document pre code {
+  border: none;
+}
+
+.document h2 {
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+  font-size: 24px;
+  line-height: 1.5;
+  font-weight: 900;
+}
+
+.document h3 {
+  margin-top: 12px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--accent-text);
+}
+
+.document h4 {
+  margin-top: 8px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.document :is(ul, ol) {
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.document li > :is(ul, ol) {
+  margin-top: 6px;
+  padding-left: 20px;
+  gap: 4px;
+}

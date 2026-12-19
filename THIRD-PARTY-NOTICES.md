@@ -17,9 +17,10 @@ KinaMoci のリポジトリと実行ファイルに含まれる、第三者の�
 - ライセンス: Creative Commons 表示-継承 4.0 国際(CC BY-SA 4.0)。<https://creativecommons.org/licenses/by-sa/4.0/deed.ja>
 - 無保証です。条件は、上のライセンスのとおりです
 
-## Mozc のローマ字表
+## Mozc のローマ字表と、記号・絵文字・顔文字・単漢字・異体字の表
 
 - 対象: [data/romaji/default.tsv](data/romaji/default.tsv)。Mozc の `src/data/preedit/romanji-hiragana.tsv` をもとに、形式と並びを変え、項目を足し引きしています
+- 対象: [data/candidates/](data/candidates/) の表。Mozc の `src/data/symbol/symbol.tsv`・`src/data/emoji/emoji_data.tsv`・`src/data/emoticon/emoticon.tsv`・`src/data/single_kanji/single_kanji.tsv`・`src/data/single_kanji/variant_rule.txt` から、読みで引ける形に作り直し、一部を除いています(`kinamoci-dictool import-candidates`)
 - 実行ファイルに組み込まれます(`kinamoci-core` を含むもの)
 - 入手先: <https://github.com/google/mozc>
 - ライセンス: BSD-3-Clause

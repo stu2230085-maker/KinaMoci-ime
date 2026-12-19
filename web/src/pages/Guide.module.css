@@ -1,0 +1,82 @@
+.main {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 56px 24px 104px;
+  display: flex;
+  flex-direction: column;
+  gap: 56px;
+}
+
+.heading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: -24px;
+}
+
+.heading h1 {
+  font-size: 40px;
+  font-weight: 900;
+}
+
+.heading p {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.contents {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 24px 40px;
+  padding: 24px 28px;
+  background: var(--surface);
+  border: 1.5px solid var(--ink);
+  border-radius: 8px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.contentsTitle {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.contents ul {
+  margin-top: 10px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.contents li a {
+  color: var(--ink);
+}
+
+.document {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.document h2 {
+  font-size: clamp(24px, 6vw, 32px);
+  line-height: 1.4;
+  font-weight: 900;
+}
+
+/* 文書の中の節は h3 から始まる。プライバシーポリシーの h2 と同じ見た目にする */
+.document > div h3 {
+  margin-top: 20px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+  font-size: 22px;
+  line-height: 1.5;
+  font-weight: 900;
+  color: inherit;
+}
+
+.document > div h4 {
+  font-size: 17px;
+  color: var(--accent-text);
+}

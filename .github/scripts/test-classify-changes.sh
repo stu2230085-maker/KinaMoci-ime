@@ -21,6 +21,7 @@ expect "installer" LICENSE-MIT
 expect "installer" LICENSE-APACHE
 expect "" CHANGELOG.md .release-please-manifest.json
 expect "" .github/workflows/release.yml scripts/fetch/mozc.sh
+expect "" web/package.json web/src/pages/Top.tsx web/tsconfig.json .github/workflows/web.yml
 expect "rust codeql_rust" crates/kinamoci-core/src/lib.rs
 expect "codeql_rust" experiments/zenz-eval/src/main.rs
 expect "rust" data/testdict/mini.tsv

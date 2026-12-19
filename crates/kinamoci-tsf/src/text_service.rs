@@ -842,10 +842,18 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         guarded("OnPreservedKey", || {
             // SAFETY: TSF が渡す GUID のポインタ。null なら `None`
             let guid = unsafe { rguid.as_ref() };
-            if !self.is_active() || !guid.is_some_and(preserved_keys::is_toggle) {
+            let Some(action) = guid.and_then(preserved_keys::action) else {
+                return Ok(BOOL::from(false));
+            };
+            if !self.is_active() {
                 return Ok(BOOL::from(false));
             }
-            self.handle_key(pic, &KeyEvent::new(Key::ToggleMode))
+            let event = KeyEvent::new(Key::ToggleMode);
+            match action.target() {
+                None => self.handle_key(pic, &event),
+                // ひらがな・英数など: すでにそのモードなら、キーを受け取って、何もしない
+                Some(target) => self.handle_with(pic, &event, |b| b.send_mode_key(target)),
+            }
         })
     }
 }
@@ -853,6 +861,17 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 impl TextService_Impl {
     /// キーを処理して、画面に反映する。受け取ったら `true`。
     fn handle_key(&self, pic: Ref<ITfContext>, event: &KeyEvent) -> Result<BOOL> {
+        self.handle_with(pic, event, |b| Some(b.send_key(event)))
+    }
+
+    /// `send` で `Backend` にキーを渡して、画面に反映する。`send` が `None` なら、何もせずに受け取る(`true`)。
+    /// `event` は、ログに書く種類と、学習しない場所かを決めるのに使う。
+    fn handle_with(
+        &self,
+        pic: Ref<ITfContext>,
+        event: &KeyEvent,
+        send: impl FnOnce(&mut Backend<PipeConnector>) -> Option<Output>,
+    ) -> Result<BOOL> {
         if self.notice_shown.replace(false) {
             self.with_candidate_window(CandidateWindow::hide);
         }
@@ -860,10 +879,13 @@ impl TextService_Impl {
             let no_learning = self.no_learning_in(context);
             self.with_state(|s| s.backend.set_no_learning(no_learning));
         }
-        let Some(out) = self.with_state(|s| s.backend.send_key(event)) else {
+        let Some(out) = self.with_state(|s| send(&mut s.backend)) else {
             return Ok(BOOL::from(false));
         };
         self.show_mode();
+        let Some(out) = out else {
+            return Ok(BOOL::from(true));
+        };
         let popup = self.with_state(|s| s.backend.take_mode_popup()).flatten();
         if !out.consumed {
             return Ok(BOOL::from(false));

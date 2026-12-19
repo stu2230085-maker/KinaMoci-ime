@@ -222,6 +222,7 @@ fn log_text(report: &str, english: bool) -> Option<String> {
             "Removed the input method registration (COM and TSF)",
         ),
         "task-removed" => ("ログオン時の起動を外しました", "Removed start at sign-in"),
+        "update-removed" => ("更新の確かめの登録を外しました", "Removed the update check"),
         "shortcuts-removed" => (
             "スタートメニューから消しました",
             "Removed the Start menu shortcuts",
@@ -630,6 +631,8 @@ fn warning_text(code: &str, english: bool) -> Option<&'static str> {
         ("startmenu", true) => "The Start menu shortcuts could not be removed.",
         ("entry", false) => "「インストールされているアプリ」の項目を消せませんでした。",
         ("entry", true) => "KinaMoci could not be removed from Installed apps.",
+        ("update", false) => "更新の確かめの登録を消せませんでした。",
+        ("update", true) => "The update check could not be removed.",
         _ => return None,
     })
 }

@@ -7,6 +7,7 @@
 //! 変換は、文節ごとに行う。文全体の 1 位の並び方を、文節(自立語 + 付属語。[`crate::bunsetsu`])に分け、
 //! 文節ごとに候補を出す。←→・Home・End で文節を移り、Shift+←→ で、いまの文節の長さを変える。
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use kinamoci_dict::kana;
@@ -15,6 +16,7 @@ use crate::alnum;
 use crate::bunsetsu;
 use crate::learning::{self, Committed, Learning, SharedLearning};
 use crate::live::{self, LiveClause, LiveConversion};
+use crate::more_candidates;
 use crate::predict;
 use crate::review::{self, ReviewRule};
 use crate::romaji::{Composer, RomajiTable};
@@ -47,6 +49,10 @@ pub enum Key {
     PageDown,
     /// 入力モードの切り替え(半角/全角キー)。どのモードでも、どの状態でも、IME が受け取る
     ToggleMode,
+    /// 変換キー。入力中は Space と同じ。入力中でなければ、割り当て([`KeyBindings::henkan`])に従う
+    Henkan,
+    /// 無変換キー。入力中は、カタカナとひらがなの行き来。入力中でなければ、割り当て([`KeyBindings::muhenkan`])に従う
+    Muhenkan,
     /// F7(Ctrl+F7 は、ユーザー辞書への登録。Ctrl なしは、`Other` と同じ)
     F7,
     /// 上のどれでもない、文字の出ないキー(ファンクションキーなど)。入力中なら、読みのまま確定して捨てる
@@ -99,6 +105,19 @@ impl KeyEvent {
         KeyEvent::new(Key::Char(c))
     }
 
+    /// 割り当てを変えられるキーか(変換・無変換・Ctrl+Space。ほかの修飾キーつきは、含めない)。
+    /// 割り当てはサーバーの設定にあるので、DLL は、このキーなら、入力中でなくてもサーバーに聞く。
+    pub fn is_assignable(&self) -> bool {
+        let Modifiers {
+            ctrl, alt, shift, ..
+        } = self.modifiers;
+        match self.key {
+            Key::Henkan | Key::Muhenkan => !ctrl && !alt && !shift,
+            Key::Space => ctrl && !alt && !shift,
+            _ => false,
+        }
+    }
+
     fn ctrl_or_alt(&self) -> bool {
         self.modifiers.ctrl || self.modifiers.alt
     }
@@ -120,6 +139,38 @@ pub enum SpaceWidth {
     FollowMode,
     /// いつも半角(アプリに渡す)
     Half,
+}
+
+/// 割り当てを変えられるキーで、入力モードをどうするか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyAssign {
+    /// 日本語(ひらがな)にする。すでに日本語なら、受け取って、何もしない
+    ImeOn,
+    /// 英語(直接入力)にする。すでに英語なら、受け取って、何もしない
+    ImeOff,
+    /// 切り替える([`Key::ToggleMode`] と同じ)
+    Toggle,
+    /// 何もしない(アプリに渡す)
+    None,
+}
+
+/// キーの割り当て(設定の `keys`)。変換・無変換は、入力中でないときだけの割り当て(入力中の動きは、決まっている)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyBindings {
+    pub henkan: KeyAssign,
+    pub muhenkan: KeyAssign,
+    /// Ctrl+Space。`None` でなければ、入力中でも効く(画面に出ているとおりに確定してから)
+    pub ctrl_space: KeyAssign,
+}
+
+impl Default for KeyBindings {
+    fn default() -> KeyBindings {
+        KeyBindings {
+            henkan: KeyAssign::ImeOn,
+            muhenkan: KeyAssign::ImeOff,
+            ctrl_space: KeyAssign::None,
+        }
+    }
 }
 
 /// 全角スペース。
@@ -818,6 +869,8 @@ struct Clause {
     selected: usize,
     /// 学習で順位が上がって、先頭にした表記(なければ `None`。ユーザー辞書の語は含めない)
     learned: Option<String>,
+    /// 候補の中の、記号・絵文字・顔文字(選んでも、学習で覚えない)
+    marks: HashSet<String>,
 }
 
 impl Clause {
@@ -912,11 +965,14 @@ fn clause_with_first(
             candidates.push(candidate);
         }
     }
+    let mut candidates = alnum::arrange(&reading, candidates);
+    let marks = more_candidates::append(converter, &reading, &mut candidates);
     Clause {
-        candidates: alnum::arrange(&reading, candidates),
+        candidates,
         reading,
         selected: 0,
         learned: None,
+        marks,
     }
 }
 
@@ -958,12 +1014,14 @@ fn with_shown_buffer(shown: &[LiveClause], buffer: &InputBuffer) -> String {
 /// 長さを決めた 1 つの文節(その読みだけを変換した候補)。
 fn single_clause(converter: &Converter, reading: &str, learning: Option<&Learning>) -> Clause {
     let mut candidates = alnum::arrange(reading, candidate_list(converter, reading));
+    let marks = more_candidates::append(converter, reading, &mut candidates);
     let promoted = learning.is_some_and(|l| l.promote(None, reading, &mut candidates));
     let mut clause = Clause {
         reading: reading.to_string(),
         candidates,
         selected: 0,
         learned: None,
+        marks,
     };
     if promoted {
         mark_learned(converter, &mut clause);
@@ -1041,6 +1099,8 @@ enum Action {
     CommitSelectedSwallow,
     /// 入力モードを切り替える(入力中なら、画面に出ているとおりに確定してから)
     ToggleMode,
+    /// 選んでいる文節(読みを打っている途中なら、読み全体)を、カタカナにする。カタカナなら、ひらがなにする
+    ToggleKatakana,
 }
 
 /// ライブ変換の、入力中の状態。
@@ -1292,6 +1352,7 @@ pub struct Session {
     live: Live,
     suggest: Suggest,
     space_width: SpaceWidth,
+    keys: KeyBindings,
     /// 候補を一度に出す数(1〜`PAGE_SIZE`)
     page_size: usize,
     /// 覚えたもの(なければ、学習しない)
@@ -1310,6 +1371,8 @@ pub struct Session {
     typed_reading: Option<String>,
     /// 直した読みで変換に入ったときの、打ったローマ字(打ち間違いの記録に使う)
     typed_raw: Option<String>,
+    /// 変換中の読みの、打ったキー(文節の長さを変えたときの、英数字の候補に使う)
+    typed_keys: Option<romaji_word::TypedKeys>,
     /// 打ち間違いを記録するか(設定の `typo_record.enabled`)
     typo_record: bool,
     /// 溜めた記録。サーバーが、キーごとに `take_typo_events` で取り出す
@@ -1336,6 +1399,7 @@ impl Session {
             live: Live::default(),
             suggest: Suggest::default(),
             space_width: SpaceWidth::default(),
+            keys: KeyBindings::default(),
             page_size: PAGE_SIZE,
             learning: None,
             no_learning: false,
@@ -1345,6 +1409,7 @@ impl Session {
             corrected: false,
             typed_reading: None,
             typed_raw: None,
+            typed_keys: None,
             typo_record: false,
             typo_events: Vec::new(),
             after_fix: None,
@@ -1434,6 +1499,11 @@ impl Session {
     /// 入力していないときの Space の幅。
     pub fn set_space_width(&mut self, width: SpaceWidth) {
         self.space_width = width;
+    }
+
+    /// 変換・無変換・Ctrl+Space の割り当て。
+    pub fn set_key_bindings(&mut self, keys: KeyBindings) {
+        self.keys = keys;
     }
 
     /// Ctrl+F7 の登録の頼みを受け取る(受け取ると、なくなる)。
@@ -1625,7 +1695,38 @@ impl Session {
             .collect()
     }
 
+    /// 割り当てに従う動き。いまのモードのままでよければ、受け取って、何もしない。
+    fn assigned(&self, assign: KeyAssign) -> Action {
+        match assign {
+            KeyAssign::ImeOn if self.mode == Mode::Hiragana => Action::Swallow,
+            KeyAssign::ImeOff if self.mode == Mode::Direct => Action::Swallow,
+            KeyAssign::ImeOn | KeyAssign::ImeOff | KeyAssign::Toggle => Action::ToggleMode,
+            KeyAssign::None => Action::Pass,
+        }
+    }
+
     fn action(&self, event: &KeyEvent) -> Action {
+        let idle = matches!(self.state, State::Direct);
+        match event.key {
+            Key::Space if event.is_assignable() && self.keys.ctrl_space != KeyAssign::None => {
+                return self.assigned(self.keys.ctrl_space);
+            }
+            Key::Henkan | Key::Muhenkan if idle => {
+                return match event.key {
+                    _ if !event.is_assignable() => Action::Pass,
+                    Key::Henkan => self.assigned(self.keys.henkan),
+                    _ => self.assigned(self.keys.muhenkan),
+                };
+            }
+            // Ctrl・Alt つきの変換・無変換には、まだ動きがない。入力中の文字は、そのまま
+            Key::Henkan | Key::Muhenkan if event.ctrl_or_alt() => return Action::Swallow,
+            Key::Muhenkan => return Action::ToggleKatakana,
+            // 入力中の変換キーは、Space と同じ(Shift つきも)
+            Key::Henkan => {
+                return self.action(&KeyEvent::with(Key::Space, event.modifiers));
+            }
+            _ => {}
+        }
         let shift = event.modifiers.shift;
         // 切り替えのキーは、どのモード・どの状態でも受け取る
         if event.key == Key::ToggleMode {
@@ -1775,6 +1876,10 @@ impl Session {
                     Mode::Hiragana => Mode::Direct,
                 };
                 out
+            }
+            Action::ToggleKatakana => {
+                self.toggle_katakana(engine);
+                self.shown()
             }
             Action::Pass => Output::passed(),
             Action::Swallow => self.shown(),
@@ -1961,6 +2066,7 @@ impl Session {
                     };
                     self.corrected = false;
                     self.typed_raw = None;
+                    self.typed_keys = None;
                     let buffer = InputBuffer::from_reading(Arc::clone(&self.table), &reading);
                     self.state = State::Input(buffer);
                 }
@@ -2029,6 +2135,7 @@ impl Session {
                 self.corrected = typed.is_some();
                 self.typed_reading = typed;
                 self.typed_raw = typed_raw;
+                self.typed_keys = romaji_word::current();
                 self.live.clear();
                 self.suggest.clear();
                 self.state = State::Converting { clauses, focus };
@@ -2047,6 +2154,65 @@ impl Session {
                 }
             }
         }
+    }
+
+    /// 無変換キー: 変換中なら、選んでいる文節を、カタカナにする(カタカナなら、ひらがなにする)。
+    /// 読みを打っている途中なら、打ったとおりの読み全体を 1 つの文節にして、カタカナにする。変換器がなくても動く。
+    fn toggle_katakana(&mut self, engine: Option<&Converter>) {
+        if let State::Input(buffer) = &self.state {
+            let reading = buffer.reading_typed();
+            let clause = match engine {
+                Some(converter) => {
+                    let guard = self.learning.as_ref().map(learning::read);
+                    single_clause(converter, &reading, guard.as_deref())
+                }
+                None => Clause {
+                    candidates: vec![reading.clone()],
+                    reading,
+                    selected: 0,
+                    learned: None,
+                    marks: HashSet::new(),
+                },
+            };
+            self.corrected = false;
+            self.typed_reading = None;
+            self.typed_raw = None;
+            self.live.clear();
+            self.suggest.clear();
+            self.state = State::Converting {
+                clauses: vec![clause],
+                focus: 0,
+            };
+            // 先頭の候補が、もうカタカナのこともある(外来語など)。打っている途中からは、いつもカタカナから始める
+            self.select_kana(true);
+            return;
+        }
+        if let State::Converting { clauses, focus } = &self.state {
+            let clause = &clauses[*focus];
+            let katakana = clause.surface() == kana::hiragana_to_katakana(&clause.reading);
+            self.select_kana(!katakana);
+        }
+    }
+
+    /// 選んでいる文節の候補を、読みのカタカナ(`katakana`)かひらがなにする。一覧になければ、足す。
+    fn select_kana(&mut self, katakana: bool) {
+        let State::Converting { clauses, focus } = &mut self.state else {
+            return;
+        };
+        let clause = &mut clauses[*focus];
+        let text = if katakana {
+            kana::hiragana_to_katakana(&clause.reading)
+        } else {
+            clause.reading.clone()
+        };
+        clause.selected = clause
+            .candidates
+            .iter()
+            .position(|c| *c == text)
+            .unwrap_or_else(|| {
+                clause.candidates.push(text);
+                clause.candidates.len() - 1
+            });
     }
 
     /// いまの文節を、1 文字長く(`extend`)・短くする。長くするときは、あとの文節から文字を取る。
@@ -2077,11 +2243,13 @@ impl Session {
         clauses.truncate(*focus + 1);
         let guard = shared.as_ref().map(learning::read);
         let learned = guard.as_deref();
-        clauses[*focus] = single_clause(converter, &own.iter().collect::<String>(), learned);
-        if !rest.is_empty() {
-            let rest: String = rest.iter().collect();
-            clauses.extend(split_clauses(converter, &rest, false, learned));
-        }
+        romaji_word::with_candidate_keys(self.typed_keys.clone(), || {
+            clauses[*focus] = single_clause(converter, &own.iter().collect::<String>(), learned);
+            if !rest.is_empty() {
+                let rest: String = rest.iter().collect();
+                clauses.extend(split_clauses(converter, &rest, false, learned));
+            }
+        });
     }
 
     /// 確定の直前に、ライブ変換の表示を仕上げる。
@@ -2097,7 +2265,14 @@ impl Session {
         let records: Vec<(String, String, bool)> = match &self.state {
             State::Converting { clauses, .. } => clauses
                 .iter()
-                .map(|c| (c.reading.clone(), c.surface().to_string(), c.selected != 0))
+                .map(|c| {
+                    // 覚えない候補は、表記を空にする(`learnable` が飛ばし、前後のつながりも切る)
+                    let surface = match c.surface() {
+                        mark if c.marks.contains(mark) => "",
+                        surface => surface,
+                    };
+                    (c.reading.clone(), surface.to_string(), c.selected != 0)
+                })
                 .collect(),
             State::Input(_) if self.suggest.selected_text().is_none() => self
                 .live
@@ -2159,6 +2334,7 @@ impl Session {
         self.corrected = false;
         self.typed_reading = None;
         self.typed_raw = None;
+        self.typed_keys = None;
         self.live.clear();
         self.suggest.clear();
         self.record_learning(&records);
@@ -2213,6 +2389,7 @@ impl Session {
         self.corrected = false;
         self.typed_reading = None;
         self.typed_raw = None;
+        self.typed_keys = None;
         self.live.clear();
         self.suggest.clear();
     }
@@ -2886,8 +3063,11 @@ mod tests {
         assert_eq!(p.text, "今日は");
         let (list, selected) = s.candidates().unwrap();
         assert_eq!(selected, 0);
-        // N-best のあとに、読みのひらがなと、カタカナが続く
-        assert_eq!(&list[list.len() - 2..], ["きょうは", "キョウハ"]);
+        // N-best のあとに、読みのひらがなと、カタカナが続く。そのあとに、足した文字の形(半角カタカナ・英数字)
+        let kana = list.iter().position(|c| c == "きょうは").unwrap();
+        assert_eq!(list[kana + 1], "キョウハ");
+        assert_eq!(list.last().map(String::as_str), Some("ＫＹＯＵＨＡ"));
+        assert!(list.contains(&"ｷｮｳﾊ".to_string()));
         let total = list.len();
 
         // Space で次、一周して最初に戻る
@@ -2910,7 +3090,7 @@ mod tests {
             ),
             Some(&engine),
         );
-        assert_eq!(preedit_text(&out), "キョウハ");
+        assert_eq!(preedit_text(&out), "ＫＹＯＵＨＡ");
         // ↑ でさらに前、↓ で次
         key(&mut s, Key::Up, Some(&engine));
         assert_eq!(s.candidates().unwrap().1, total - 2);
@@ -3091,6 +3271,47 @@ mod tests {
     }
 
     #[test]
+    fn the_typed_letters_follow_a_resized_clause() {
+        let engine = mini();
+        let mut s = session();
+        type_str(&mut s, "kyouhahasi", Some(&engine));
+        key(&mut s, Key::Space, Some(&engine));
+        let has = |s: &Session, form: &str| s.candidates().unwrap().0.iter().any(|c| c == form);
+        assert!(has(&s, "kyouha"));
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        // 1 文字短くしても、その部分の打ったローマ字が出る
+        s.send_key(&KeyEvent::with(Key::Left, shift), Some(&engine));
+        assert!(has(&s, "Kyou") && has(&s, "ＫＹＯＵ") && !has(&s, "kyouha"));
+    }
+
+    #[test]
+    fn a_chosen_symbol_is_committed_but_not_learned() {
+        let engine = crate::testutil::mini_with(&[
+            ("やじるし", 1, 1, 100, "矢印"),
+            ("ねこ", 1, 1, 100, "猫"),
+            ("にこにこ", 1, 1, 100, "ニコニコ"),
+        ]);
+        engine.use_candidate_data();
+        let shared = shared_learning();
+        let mut s = learning_session(&shared);
+        for (typed, mark) in [("yajirusi", "→"), ("neko", "🐱"), ("nikoniko", "(^o^)")] {
+            type_str(&mut s, typed, Some(&engine));
+            key(&mut s, Key::Space, Some(&engine));
+            while s.preedit().unwrap().text != mark {
+                let selected = s.candidates().unwrap().1;
+                key(&mut s, Key::Space, Some(&engine));
+                assert_ne!(s.candidates().unwrap().1, 0, "{mark} がない({selected} 個)");
+            }
+            let out = key(&mut s, Key::Enter, Some(&engine));
+            assert_eq!(out.committed.as_deref(), Some(mark));
+        }
+        assert_eq!(learning::read(&shared).word_count(), 0);
+    }
+
+    #[test]
     fn no_learning_flag_records_nothing_but_keeps_the_order() {
         let engine = mini();
         let shared = shared_learning();
@@ -3223,8 +3444,7 @@ mod tests {
 
     /// いま選んでいる文節の読み(候補の一覧の、最後から 2 番目がひらがな)。
     fn focused_reading(s: &Session) -> String {
-        let (list, _) = s.candidates().unwrap();
-        list[list.len() - 2].clone()
+        s.clause_reading().unwrap().to_string()
     }
 
     #[test]
@@ -3250,14 +3470,15 @@ mod tests {
         type_str(&mut s, "kyou", Some(&engine));
         key(&mut s, Key::Space, Some(&engine));
         let list = s.candidates().unwrap().0.to_vec();
-        assert!((2..9).contains(&list.len()));
+        assert!((2..=18).contains(&list.len()), "{list:?}");
 
         let out = type_str(&mut s, "2", Some(&engine));
         assert!(out.consumed && out.committed.is_none());
         assert_eq!(preedit_text(&out), list[1]);
         assert_eq!(s.candidates().unwrap().1, 1);
 
-        // その番号の候補がないときは、何も変えない
+        // その番号の候補がないとき(1 ページ 5 件で、9)は、何も変えない
+        s.set_page_size(5);
         let out = type_str(&mut s, "9", Some(&engine));
         assert!(out.consumed && out.committed.is_none());
         assert_eq!(preedit_text(&out), list[1]);
@@ -3475,7 +3696,12 @@ mod tests {
         let (list, _) = s.candidates().unwrap();
         assert_eq!(list[..expected.len()], expected[..]);
         assert!(list.contains(&"はし".to_string()));
-        assert_eq!(list.last().map(String::as_str), Some("ハシ"));
+        assert!(list.contains(&"ハシ".to_string()));
+        // 最後は、足した文字の形(半角カタカナ、打ったローマ字の英数字)
+        assert_eq!(
+            list[list.len() - 6..],
+            ["ﾊｼ", "hasi", "Hasi", "HASI", "ｈａｓｉ", "ＨＡＳＩ"]
+        );
     }
 
     #[test]
@@ -3495,6 +3721,9 @@ mod tests {
                 expected.push(candidate);
             }
         }
+        // そのあとに、足した候補(辞書の同じ読みの語・文字の形)
+        more_candidates::append(&engine, "はし", &mut expected);
+        expected.extend(more_candidates::letter_forms("hasi"));
         assert_eq!(list, expected);
     }
 
@@ -4380,5 +4609,209 @@ mod tests {
         s.set_typo_record(false);
         key(&mut s, Key::Backspace, Some(&engine));
         assert!(s.take_typo_events().is_empty());
+    }
+
+    // ---- 変換・無変換・Ctrl+Space ------------------------------------------------
+
+    fn bindings(assign: KeyAssign) -> KeyBindings {
+        KeyBindings {
+            henkan: assign,
+            muhenkan: assign,
+            ctrl_space: assign,
+        }
+    }
+
+    #[test]
+    fn henkan_turns_japanese_on_and_muhenkan_turns_it_off_by_default() {
+        let mut s = session();
+        // 日本語で変換キー: 受け取って、何もしない
+        let out = key(&mut s, Key::Henkan, None);
+        assert!(out.consumed && out.committed.is_none() && out.preedit.is_none());
+        assert_eq!(out.mode, Some(Mode::Hiragana));
+        assert_eq!(key(&mut s, Key::Muhenkan, None).mode, Some(Mode::Direct));
+        let out = key(&mut s, Key::Muhenkan, None);
+        assert!(out.consumed);
+        assert_eq!(out.mode, Some(Mode::Direct));
+        assert_eq!(key(&mut s, Key::Henkan, None).mode, Some(Mode::Hiragana));
+        // Ctrl+Space は、アプリに渡す
+        assert!(!s.test_key(&ctrl(Key::Space)));
+    }
+
+    #[test]
+    fn assigned_keys_follow_the_bindings_when_not_composing() {
+        let events = [
+            KeyEvent::new(Key::Henkan),
+            KeyEvent::new(Key::Muhenkan),
+            ctrl(Key::Space),
+        ];
+        for event in events {
+            for mode in [Mode::Direct, Mode::Hiragana] {
+                let other = match mode {
+                    Mode::Direct => Mode::Hiragana,
+                    Mode::Hiragana => Mode::Direct,
+                };
+                for (assign, taken, after) in [
+                    (KeyAssign::ImeOn, true, Mode::Hiragana),
+                    (KeyAssign::ImeOff, true, Mode::Direct),
+                    (KeyAssign::Toggle, true, other),
+                    (KeyAssign::None, false, mode),
+                ] {
+                    let mut s = session();
+                    s.set_mode(mode);
+                    s.set_key_bindings(bindings(assign));
+                    assert_eq!(s.test_key(&event), taken, "{event:?} {assign:?}");
+                    let out = s.send_key(&event, None);
+                    assert_eq!(out.consumed, taken, "{event:?} {assign:?}");
+                    assert_eq!(s.mode(), after, "{event:?} {assign:?} {mode:?}");
+                    assert!(out.committed.is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn other_modifiers_are_not_assigned() {
+        let mut s = session();
+        s.set_key_bindings(bindings(KeyAssign::Toggle));
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        for event in [
+            KeyEvent::with(Key::Henkan, shift),
+            KeyEvent::with(Key::Muhenkan, shift),
+            ctrl(Key::Henkan),
+            ctrl(Key::Muhenkan),
+        ] {
+            assert!(!s.test_key(&event), "{event:?}");
+        }
+        // 入力中の Ctrl+無変換は、入力中の文字を変えない
+        type_str(&mut s, "ka", None);
+        let out = s.send_key(&ctrl(Key::Muhenkan), None);
+        assert_eq!(preedit_text(&out), "か");
+    }
+
+    #[test]
+    fn henkan_while_composing_is_the_same_as_space_whatever_the_binding() {
+        let engine = mini();
+        for assign in [KeyAssign::None, KeyAssign::ImeOff] {
+            let (mut by_space, mut by_henkan) = (session(), session());
+            by_henkan.set_key_bindings(bindings(assign));
+            type_str(&mut by_space, "kyou", Some(&engine));
+            type_str(&mut by_henkan, "kyou", Some(&engine));
+            for _ in 0..3 {
+                assert_eq!(
+                    key(&mut by_henkan, Key::Henkan, Some(&engine)),
+                    key(&mut by_space, Key::Space, Some(&engine))
+                );
+            }
+            let shift = Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            };
+            assert_eq!(
+                by_henkan.send_key(&KeyEvent::with(Key::Henkan, shift), Some(&engine)),
+                by_space.send_key(&KeyEvent::with(Key::Space, shift), Some(&engine))
+            );
+        }
+    }
+
+    #[test]
+    fn muhenkan_while_typing_makes_the_whole_reading_katakana_and_back() {
+        let engine = mini();
+        for engine in [None, Some(&engine)] {
+            for live in [false, true] {
+                let mut s = session();
+                s.set_live(LiveOptions {
+                    enabled: live,
+                    space: SpaceClause::Last,
+                });
+                type_str(&mut s, "kyouha", engine);
+                assert_eq!(
+                    preedit_text(&key(&mut s, Key::Muhenkan, engine)),
+                    "キョウハ"
+                );
+                assert_eq!(
+                    preedit_text(&key(&mut s, Key::Muhenkan, engine)),
+                    "きょうは"
+                );
+                assert_eq!(
+                    preedit_text(&key(&mut s, Key::Muhenkan, engine)),
+                    "キョウハ"
+                );
+                assert_eq!(s.mode(), Mode::Hiragana);
+                let out = key(&mut s, Key::Enter, engine);
+                assert_eq!(out.committed.as_deref(), Some("キョウハ"));
+            }
+        }
+    }
+
+    #[test]
+    fn escape_after_muhenkan_returns_to_the_reading() {
+        let engine = mini();
+        let mut s = session();
+        type_str(&mut s, "kyou", Some(&engine));
+        key(&mut s, Key::Muhenkan, Some(&engine));
+        assert_eq!(
+            preedit_text(&key(&mut s, Key::Escape, Some(&engine))),
+            "きょう"
+        );
+    }
+
+    #[test]
+    fn katakana_chosen_by_muhenkan_is_learned_like_a_picked_candidate() {
+        let engine = mini();
+        let shared = shared_learning();
+        let mut s = learning_session(&shared);
+        type_str(&mut s, "kyou", Some(&engine));
+        key(&mut s, Key::Muhenkan, Some(&engine));
+        let out = key(&mut s, Key::Enter, Some(&engine));
+        assert_eq!(out.committed.as_deref(), Some("キョウ"));
+        assert_eq!(convert_kyou(&mut s, &engine, 0), "キョウ");
+    }
+
+    #[test]
+    fn muhenkan_while_converting_changes_only_the_focused_clause() {
+        let engine = mini();
+        let mut s = converting_sentence(&engine);
+        key(&mut s, Key::Right, Some(&engine));
+        let surfaces = |s: &Session| match &s.state {
+            State::Converting { clauses, .. } => clauses
+                .iter()
+                .map(|c| c.surface().to_string())
+                .collect::<Vec<_>>(),
+            _ => panic!("変換中のはず"),
+        };
+        let before = surfaces(&s);
+        assert!(before.len() >= 2);
+        let reading = focused_reading(&s);
+        key(&mut s, Key::Muhenkan, Some(&engine));
+        let mut expected = before.clone();
+        expected[1] = kana::hiragana_to_katakana(&reading);
+        assert_eq!(surfaces(&s), expected);
+        key(&mut s, Key::Muhenkan, Some(&engine));
+        expected[1] = reading;
+        assert_eq!(surfaces(&s), expected);
+    }
+
+    #[test]
+    fn an_assigned_ctrl_space_while_composing_works_like_the_mode_keys() {
+        let composing = |assign| {
+            let mut s = session();
+            s.set_key_bindings(bindings(assign));
+            type_str(&mut s, "ka", None);
+            let out = s.send_key(&ctrl(Key::Space), None);
+            (out.committed.clone(), out.preedit.is_some(), s.mode())
+        };
+        let committed = Some("か".to_string());
+        // アプリに渡す割り当てでも、入力中は、今までどおり確定してキーを捨てる
+        assert_eq!(
+            composing(KeyAssign::None),
+            (committed.clone(), false, Mode::Hiragana)
+        );
+        assert_eq!(composing(KeyAssign::ImeOn), (None, true, Mode::Hiragana));
+        for assign in [KeyAssign::ImeOff, KeyAssign::Toggle] {
+            assert_eq!(composing(assign), (committed.clone(), false, Mode::Direct));
+        }
     }
 }

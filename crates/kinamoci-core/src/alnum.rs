@@ -35,7 +35,8 @@ pub(crate) fn halfwidth(text: &str) -> String {
         .collect()
 }
 
-fn fullwidth(text: &str) -> String {
+/// 半角の英数字・記号を、全角にする。ほかの文字は、そのまま。
+pub(crate) fn fullwidth(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             '!'..='~' => char::from_u32(c as u32 + 0xFEE0).unwrap_or(c),

@@ -33,5 +33,8 @@ queue_rules:
     merge_conditions:
       - check-success = ci-ok
       - check-success = attribution
+    # CI を待つ時間の上限。書かないと、最近の CI の時間から自動で決まり(#239 のときは 6 分 31 秒)、
+    # 依存が増えてキャッシュが効かない PR が、検査の途中でキューから外れる
+    checks_timeout: 30 minutes
     merge_method: squash
     update_method: rebase

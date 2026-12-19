@@ -7,7 +7,8 @@
 #   scripts\windows\install.ps1 -NoServer             # サーバーと辞書を入れずに、DLL だけ登録する(変換はできない。ひらがなで打てるだけ)
 #   scripts\windows\install.ps1 -LogonStart off       # ログオンのときに、サーバーを起動しない(入力を始めると、DLL が起動する)
 #   scripts\windows\install.ps1 -StartMenu off        # スタートメニューに「KinaMoci の設定」を出さない(「KinaMoci の復旧」は、常に出す)
-# 2 つは、指定しなければ、前に入れたときのまま(初めてなら on)。
+#   scripts\windows\install.ps1 -UpdateCheck off      # 新しい版が出ていないかを、確かめない(設定画面でも変えられる。docs\update.md)
+# 3 つは、指定しなければ、前に入れたときのまま(初めてなら on)。
 #   -Report: setup.exe が使う。窓を出さずに昇格し、段階と失敗の理由を「##」の行で出し、Enter を待たない。
 #            記録は %TEMP%\KinaMoci-setup.log に残る。
 # 先に、cargo build --release -p kinamoci-tsf -p kinamoci-server を実行する。辞書は、既定で、リポジトリの build\(-DataDir で変える)。
@@ -52,6 +53,7 @@ param(
     # 追加のタスクと言語。空なら、前に入れたときのまま
     [ValidateSet('', 'on', 'off')][string]$LogonStart = '',
     [ValidateSet('', 'on', 'off')][string]$StartMenu = '',
+    [ValidateSet('', 'on', 'off')][string]$UpdateCheck = '',
     [ValidateSet('', 'ja', 'en')][string]$Language = '',
     # setup.exe から動かすとき
     [switch]$Report,
@@ -106,6 +108,11 @@ function Restore-OldServer {
 # 終了コードで終わる(0 = サーバーも動いた、2 = 登録したが、サーバーは動いていない、それ以外は、昇格した側の失敗)。
 function Complete-Install([int]$code) {
     if ($code -ne 0) { Restore-OldServer; exit $code }
+    # 「更新を確かめる」は、本人の設定。指定がなければ、前のまま
+    if ($UpdateCheck) {
+        try { Set-UpdateSetting $UpdateCheck; Send-Report 'LOG' "update-$UpdateCheck" }
+        catch { Write-Host "「更新を確かめる」の選択を書けませんでした: $_(設定画面で変えられます)" -ForegroundColor Yellow; Send-Report 'WARN' 'update' }
+    }
     if ($NoServer) { exit 0 }
     $installed = Get-InstalledServerPaths
     if (-not $installed.Server) {
@@ -363,9 +370,9 @@ try {
     }
     # ここから先は、失敗しても、登録はそのまま
     $installRoot = Get-InstallRoot
+    $settingsInstalled = if ($settings) { Join-Path $dest 'kinamoci-settings.exe' } else { '' }
     try {
         Copy-InstalledFiles $PSScriptRoot $installRoot
-        $settingsInstalled = if ($settings) { Join-Path $dest 'kinamoci-settings.exe' } else { '' }
         Set-UninstallEntry $installRoot (Get-KinaMociVersion (Join-Path $PSScriptRoot '..\..')) -choices ([pscustomobject]@{ LogonStart = $LogonStart; StartMenu = $StartMenu; Language = $Language }) -settingsExe $settingsInstalled
         Write-Host '「設定 > アプリ > インストールされているアプリ」から、解除できます。'
         Send-Report 'LOG' 'entry'
@@ -383,6 +390,12 @@ try {
     catch {
         Write-Host "スタートメニューのショートカットを作れませんでした: $_" -ForegroundColor Yellow
         Send-Report 'WARN' 'startmenu'
+    }
+    # 登録は、選択が「確かめない」でも行う(設定画面でオンに戻したときに、管理者の確認が要らないように)。動いた側が、選択を見てすぐ終わる
+    try { if (Register-UpdateCheck $installRoot $settingsInstalled) { Write-Host '更新の確かめを登録しました(確かめるかどうかは、設定画面で変えられます)。' } }
+    catch {
+        Write-Host "更新の確かめを登録できませんでした: $_" -ForegroundColor Yellow
+        Send-Report 'WARN' 'update'
     }
     Write-Host '「設定 > 時刻と言語 > 言語と地域 > 日本語 > キーボードの追加」か、Win+Space で、「日本語 - KinaMoci」を選びます。'
     Write-Host '元に戻すには、Win+Space で元の入力メソッド(Microsoft IME など)を選ぶか、uninstall.ps1 を実行します。状態は status.ps1 で確かめられます。'

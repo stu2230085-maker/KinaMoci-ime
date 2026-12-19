@@ -1,0 +1,41 @@
+.group {
+  display: flex;
+  border: 1.5px solid var(--ink);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  transition: color 0.2s;
+}
+
+.option[aria-pressed='true'] {
+  color: var(--bg);
+}
+
+.option:focus-visible {
+  outline-offset: -5px;
+}
+
+.mark {
+  position: absolute;
+  inset: 0;
+  background: var(--ink);
+}
+
+/* 印は、動いている間も、絵の下を通る */
+.option svg {
+  position: relative;
+  z-index: 1;
+}

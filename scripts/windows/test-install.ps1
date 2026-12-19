@@ -37,6 +37,10 @@ $env:ProgramFiles = Join-Path $env:KINAMOCI_TEST_ROOT 'Program Files'
 $env:ProgramData = Join-Path $env:KINAMOCI_TEST_ROOT 'ProgramData'
 $ClsidKinaMoci = '{00000000-7E57-4000-8000-000000000000}'
 $UninstallKeyPath = "$env:KINAMOCI_TEST_KEY\Uninstall"
+$UpdateRunKeyPath = "$env:KINAMOCI_TEST_KEY\Run"
+$UpdateLinkKeyPath = "$env:KINAMOCI_TEST_KEY\link"
+$UpdateAppIdKeyPath = "$env:KINAMOCI_TEST_KEY\AppId"
+$UpdateSettingKeyPath = "$env:KINAMOCI_TEST_KEY\Setting"
 $StateFile = Join-Path $env:KINAMOCI_TEST_ROOT 'registered.txt'
 $env:TEMP = $env:KINAMOCI_TEST_ROOT
 $env:APPDATA = Join-Path $env:KINAMOCI_TEST_ROOT 'Roaming'
@@ -131,9 +135,9 @@ try {
 
     # 安全の確認: 偽物に置き換わっていなければ、ここで止める(本物の install.ps1 は、昇格を求める)
     $probe = ". '$pkg\scripts\windows\common.ps1'; . '$pkg\scripts\windows\server.ps1'; . '$pkg\scripts\windows\appentry.ps1'; " +
-        '@((Test-Admin), $ClsidKinaMoci, $UninstallKeyPath, $env:ProgramFiles, $env:APPDATA, $env:LOCALAPPDATA) -join [char]32'    # 5.1 は、引数の中の二重引用符を落とす
+        '@((Test-Admin), $ClsidKinaMoci, $UninstallKeyPath, $UpdateRunKeyPath, $UpdateLinkKeyPath, $UpdateAppIdKeyPath, $UpdateSettingKeyPath, $env:ProgramFiles, $env:APPDATA, $env:LOCALAPPDATA) -join [char]32'    # 5.1 は、引数の中の二重引用符を落とす
     [void](Invoke-Child @('-Command', $probe))
-    $expected = "True {00000000-7E57-4000-8000-000000000000} $testKey\Uninstall $programFiles $(Join-Path $tmp 'Roaming') $(Join-Path $tmp 'Local')"
+    $expected = "True {00000000-7E57-4000-8000-000000000000} $testKey\Uninstall $testKey\Run $testKey\link $testKey\AppId $testKey\Setting $programFiles $(Join-Path $tmp 'Roaming') $(Join-Path $tmp 'Local')"
     if ($script:output.Trim() -ne $expected) { throw "偽物に置き換わっていないので、止めます: $($script:output)" }
 
     Write-Host '== 登録に失敗したとき'
@@ -227,6 +231,27 @@ try {
     Check ((Install-Package @('-LogonStart', 'on', '-StartMenu', 'on')) -eq 0) '両方オンにして入れる'
     Check ((Test-Path -LiteralPath $taskFile) -and (Test-Path -LiteralPath $settingsLink)) '登録と設定のショートカットが戻る'
 
+    Write-Host '== 更新の確かめ'
+    function Get-UpdateSetting { return (Get-ItemProperty "$testKey\Setting" -ErrorAction SilentlyContinue).UpdateCheck }
+    function Get-UpdateRun { return (Get-ItemProperty "$testKey\Run" -ErrorAction SilentlyContinue).KinaMociUpdateCheck }
+    $settingsExe = Join-Path (Split-Path -Parent (Get-Content -LiteralPath (Join-Path $tmp 'registered.txt') -TotalCount 1)) 'kinamoci-settings.exe'
+    Check ($null -eq (Get-UpdateSetting)) '指定しなければ、本人の設定は書かない(値がなければ「確かめる」)'
+    Check ((Get-UpdateRun) -eq "`"$settingsExe`" --check-update") "サインインのときの確かめ: $(Get-UpdateRun)"
+    Check ((Get-ItemProperty "$testKey\link").'URL Protocol' -eq '') 'リンクの印'
+    Check ((Get-ItemProperty "$testKey\link\shell\open\command").'(default)' -eq "`"$settingsExe`" --link `"%1`"") 'リンクを受けるのは、設定画面の --link(1 つ目の引数)'
+    $appId = Get-ItemProperty "$testKey\AppId"
+    Check (($appId.DisplayName -eq 'KinaMoci') -and ($appId.IconUri -eq (Join-Path $installRoot 'kinamoci.ico'))) '通知に出す名前とアイコン'
+    Set-ItemProperty "$testKey\Run" -Name 'Other' -Value 'x'
+    Check (((Install-Package @('-Report', '-UpdateCheck', 'off')) -eq 0) -and ((Get-Details) -match 'LOG update-off')) '「確かめない」で入れる'
+    Check (((Get-UpdateSetting) -eq 0) -and (Get-UpdateRun)) '設定だけを変えて、登録は残す'
+    Check (((Install-Package) -eq 0) -and ((Get-UpdateSetting) -eq 0)) '指定せずに入れ直すと、前のまま'
+    Check (((Install-Package @('-UpdateCheck', 'on')) -eq 0) -and ((Get-UpdateSetting) -eq 1)) '「確かめる」に戻す'
+    $packedSettings = Join-Path $pkg 'bin\kinamoci-settings.exe'
+    Move-Item -LiteralPath $packedSettings -Destination "$packedSettings.away"
+    Check (((Install-Package) -eq 0) -and -not (Get-UpdateRun) -and -not (Test-Path "$testKey\link")) '設定画面のない版を入れたら、登録を消す'
+    Move-Item -LiteralPath "$packedSettings.away" -Destination $packedSettings
+    Check (((Install-Package) -eq 0) -and (Get-UpdateRun)) '設定画面のある版で、戻る'
+
     Write-Host '== setup.exe から(昇格した側の段階を中継する)'
     $env:KINAMOCI_TEST_UNELEVATED = '1'
     $code = Install-Package @('-Report')
@@ -256,6 +281,9 @@ try {
     Write-Host '== 解除で、インストールの記録も消える'
     Check ((Uninstall-FromEntry) -eq 0) '解除'
     Check (-not (Test-Path -LiteralPath $installRoot)) 'インストール先が消えた'
+    Check (-not (Get-UpdateRun) -and -not (Test-Path "$testKey\link") -and -not (Test-Path "$testKey\AppId")) '更新の確かめの登録が消えた'
+    Check ((Get-ItemProperty "$testKey\Run").Other -eq 'x') 'ほかのアプリの Run は残る'
+    Check ((Get-UpdateSetting) -eq 1) '「更新を確かめる」の選択は、ほかの設定と同じく残る'
 
     # 解除の結果(注意と失敗の理由)だけを見る
     function Get-Outcome { return @($script:output -split "`r?`n" | Where-Object { $_ -match '^##(WARN|ERROR) ' }) -join ', ' }
@@ -281,13 +309,13 @@ try {
     Check (-not (Test-Path -LiteralPath $installRoot)) 'インストール先が消えた(解除の記録も残らない)'
     Check (Test-Path -LiteralPath (Join-Path $tmp 'KinaMoci-uninstall.log')) '本人の記録は残る'
     $details = @($script:output -split "`r?`n" | Where-Object { $_ -match '^##(STEP|LOG) ' } | ForEach-Object { $_ -replace '^##', '' }) -join ', '
-    foreach ($line in 'STEP check, LOG check-ime', 'STEP admin, LOG admin-ok, STEP unregister, LOG unregistered', 'STEP remove, LOG shortcuts-removed', 'LOG removed data', 'LOG entry-removed', 'STEP verify, LOG selected-ok') {
+    foreach ($line in 'STEP check, LOG check-ime', 'STEP admin, LOG admin-ok, STEP unregister, LOG unregistered', 'STEP remove, LOG shortcuts-removed', 'LOG removed data', 'LOG update-removed', 'LOG entry-removed', 'STEP verify, LOG selected-ok') {
         Check ($details.Contains($line)) "記録の欄: $line"
     }
     if ($script:failed) { Write-Host $details }
 
     Write-Host '== 学習の記録・打ち間違いの記録・ユーザー辞書も消す(-RemoveUserData)'
-    $data = @('Local\KinaMoci\learning\learning.tsv', 'Local\KinaMoci\learning\learning.tsv.broken', 'Local\KinaMoci\typo-log\typo-log.tsv', 'Local\KinaMoci\typo-log\typo-log.tsv.tmp', 'Local\KinaMoci\typo-log\typo-log.tsv.broken', 'Roaming\KinaMoci\user-dictionary.tsv', 'Roaming\KinaMoci\user-dictionary.tsv.tmp') | ForEach-Object { Join-Path $tmp $_ }
+    $data = @('Local\KinaMoci\update-state.json', 'Local\KinaMoci\updates\9.9.9\KinaMoci-9.9.9-setup.exe', 'Local\KinaMoci\learning\learning.tsv', 'Local\KinaMoci\learning\learning.tsv.broken', 'Local\KinaMoci\typo-log\typo-log.tsv', 'Local\KinaMoci\typo-log\typo-log.tsv.tmp', 'Local\KinaMoci\typo-log\typo-log.tsv.broken', 'Roaming\KinaMoci\user-dictionary.tsv', 'Roaming\KinaMoci\user-dictionary.tsv.tmp') | ForEach-Object { Join-Path $tmp $_ }
     $others = @('Roaming\KinaMoci\settings.json', 'Local\KinaMoci\log\server.log') | ForEach-Object { Join-Path $tmp $_ }
     function New-FakeData { foreach ($f in $data + $others) { New-Item -ItemType Directory -Force (Split-Path -Parent $f) | Out-Null; Set-Content -LiteralPath $f -Value 'x' } }
     function Get-Existing([string[]]$files) { return @($files | Where-Object { Test-Path -LiteralPath $_ }).Count }

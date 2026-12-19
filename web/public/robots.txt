@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+# 検索の巡回が、ダウンロードの回数に入らないように
+Disallow: /download/

@@ -27,8 +27,11 @@ pub fn to_key(vk: u32, scancode: u32) -> Option<Key> {
         0x76 => Key::F7,
         // 半角/全角キー(VK_KANJI)。入力モードの切り替え
         0x19 => Key::ToggleMode,
+        // 変換・無変換。ふつうのキーとして届く(実機で確かめた。変換は、予約キーにはできない)
+        0x1C => Key::Henkan,
+        0x1D => Key::Muhenkan,
         // Shift・Ctrl・Alt(と、左右)・CapsLock・NumLock・ScrollLock・Windows キー、
-        // IME 用のキー(かな・半角/全角・変換・無変換など)、IME が処理中のキー、SendInput で送った文字
+        // IME 用のキー(かな・半角/全角など)、IME が処理中のキー、SendInput で送った文字
         0x10
         | 0x11
         | 0x12
@@ -40,7 +43,8 @@ pub fn to_key(vk: u32, scancode: u32) -> Option<Key> {
         | 0xA0..=0xA5
         | 0x15..=0x18
         | 0x1A
-        | 0x1C..=0x1F
+        | 0x1E
+        | 0x1F
         | 0xE5
         | 0xE7
         | 0xF0..=0xF5 => return None,
@@ -92,13 +96,18 @@ fn is_keypad(vk: u32) -> bool {
 
 /// このキーの、IME への入力。`None` なら、IME は何もしない。
 pub fn to_event(vk: u32, scancode: u32) -> Option<KeyEvent> {
-    to_key(vk, scancode).map(|key| {
-        let modifiers = Modifiers {
-            keypad: is_keypad(vk),
-            ..modifiers()
-        };
-        KeyEvent::with(key, modifiers)
-    })
+    let key = to_key(vk, scancode)?;
+    let modifiers = Modifiers {
+        keypad: is_keypad(vk),
+        ..modifiers()
+    };
+    with_modifiers(key, modifiers)
+}
+
+/// Ctrl・Alt つきの変換・無変換には、まだ動きがないので、IME は何もしない(アプリに渡す)。
+fn with_modifiers(key: Key, modifiers: Modifiers) -> Option<KeyEvent> {
+    let passed = matches!(key, Key::Henkan | Key::Muhenkan) && (modifiers.ctrl || modifiers.alt);
+    (!passed).then(|| KeyEvent::with(key, modifiers))
 }
 
 #[cfg(test)]
@@ -142,7 +151,7 @@ mod tests {
     #[test]
     fn modifier_and_ime_keys_are_left_alone() {
         for vk in [
-            0x10, 0x11, 0x12, 0xA0, 0xA3, 0x14, 0x5B, 0x1A, 0x1C, 0x1D, 0xE5,
+            0x10, 0x11, 0x12, 0xA0, 0xA3, 0x14, 0x5B, 0x1A, 0x1E, 0x1F, 0xE5,
         ] {
             assert_eq!(to_key(vk, 0), None, "vk = {vk:#x}");
         }
@@ -151,10 +160,29 @@ mod tests {
     #[test]
     fn the_half_width_full_width_key_toggles_the_mode() {
         assert_eq!(to_key(0x19, 0), Some(Key::ToggleMode));
-        // 隣の IME 用のキー(かな・変換・無変換など)は、これまでどおり、何もしない
-        for vk in [0x15, 0x16, 0x17, 0x18, 0x1A, 0x1C, 0x1D] {
+        // 隣の IME 用のキー(かななど)は、これまでどおり、何もしない
+        for vk in [0x15, 0x16, 0x17, 0x18, 0x1A] {
             assert_eq!(to_key(vk, 0), None, "vk = {vk:#x}");
         }
+    }
+
+    #[test]
+    fn henkan_and_muhenkan_are_taken_except_with_ctrl_or_alt() {
+        assert_eq!(to_key(0x1C, 0), Some(Key::Henkan));
+        assert_eq!(to_key(0x1D, 0), Some(Key::Muhenkan));
+        let with = |ctrl, alt, shift| Modifiers {
+            ctrl,
+            alt,
+            shift,
+            keypad: false,
+        };
+        for key in [Key::Henkan, Key::Muhenkan] {
+            assert!(with_modifiers(key, with(false, false, false)).is_some());
+            assert!(with_modifiers(key, with(false, false, true)).is_some());
+            assert!(with_modifiers(key, with(true, false, false)).is_none());
+            assert!(with_modifiers(key, with(false, true, false)).is_none());
+        }
+        assert!(with_modifiers(Key::Space, with(true, false, false)).is_some());
     }
 
     #[test]

@@ -10,12 +10,22 @@ mod theme;
 mod trace;
 mod uninstall;
 mod uninstall_window;
+mod update_check;
+mod update_page;
 mod user_words;
 mod user_words_page;
 mod window;
 mod worker;
 
 fn main() {
+    // 更新の確かめ(`--check-update`)と、通知のボタンのリンク(`--link`)。画面を作るのは、リンクの「開く」だけ。
+    // リンクはどのアプリからも開けるので、ほかの引数より先に調べる(docs/update.md)
+    if let Some(request) = update_check::from_args(std::env::args_os().skip(1)) {
+        if let Some(page) = update_check::run(request) {
+            window::run(page);
+        }
+        return;
+    }
     // 「アプリと機能」の「アンインストール」。設定画面は作らない
     if let Some(request) = uninstall::from_args(std::env::args_os().skip(1)) {
         std::process::exit(uninstall::run(&request));

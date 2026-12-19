@@ -1,0 +1,236 @@
+.main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 48px 24px 72px;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.title {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.title h1 {
+  font-size: 36px;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+}
+
+.title p {
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.stats {
+  display: flex;
+  gap: 28px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.stat strong {
+  font-family: var(--font-latin);
+  font-size: 28px;
+  line-height: 1.1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat .mistakes {
+  color: var(--accent-text);
+}
+
+.of {
+  font-size: 16px;
+  color: var(--muted2);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 40px 40px 36px;
+  background: var(--panel);
+  color: #FFF8E8;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.timer {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.track {
+  flex: 1;
+  height: 8px;
+  background: #4A3F38;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.bar {
+  height: 100%;
+  background: #E07B6E;
+  transform-origin: left;
+}
+
+.seconds {
+  min-width: 5.2em;
+  text-align: right;
+  font-family: var(--font-latin);
+  font-weight: 700;
+  font-size: 15px;
+  color: #F6DCD7;
+  font-variant-numeric: tabular-nums;
+}
+
+.sentence {
+  font-size: 34px;
+  line-height: 1.5;
+  font-weight: 700;
+}
+
+.reading {
+  font-size: 15px;
+  color: #CFC2AA;
+}
+
+.typed {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 8px 6px;
+  /* 文が変わって行の数が変わっても、下のボタンが動かないように、3 行分を空けておく */
+  min-height: 148px;
+}
+
+.key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 8px;
+  border: 1.5px solid var(--ink);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 3px 0 var(--shadow-ink);
+  font-family: var(--font-mono);
+  font-size: 18px;
+}
+
+.wrong {
+  background: var(--accent-soft);
+  color: #FFF8E8;
+  border-color: var(--accent-deep);
+  box-shadow: 0 3px 0 var(--accent-deep);
+  transform: rotate(-5deg);
+}
+
+.next {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.later {
+  background: transparent;
+  color: var(--muted2);
+  border: 1.5px dashed var(--line-strong);
+  box-shadow: none;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding-top: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+}
+
+.swatchWrong {
+  background: var(--accent-soft);
+}
+
+.swatchNext {
+  background: var(--ink);
+}
+
+.bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.quit {
+  min-height: 48px;
+  padding: 0 22px;
+  font-size: 15px;
+}
+
+.promise {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+@media (max-width: 600px) {
+  .panel {
+    padding: 28px 20px 24px;
+  }
+
+  .sentence {
+    font-size: 24px;
+  }
+
+  .key {
+    min-width: 34px;
+    height: 36px;
+    font-size: 15px;
+  }
+}

@@ -165,10 +165,15 @@ function Remove-UserData {
         if ($env:LOCALAPPDATA) { $files += Join-Path $env:LOCALAPPDATA "KinaMoci\typo-log\typo-log.tsv$suffix" }
         if ($env:APPDATA) { $files += Join-Path $env:APPDATA "KinaMoci\user-dictionary.tsv$suffix" }
     }
+    if ($env:LOCALAPPDATA) {
+        $files += Join-Path $env:LOCALAPPDATA 'KinaMoci\update-state.json'
+        # ダウンロードした setup.exe(版ごとのフォルダ)
+        $files += Join-Path $env:LOCALAPPDATA 'KinaMoci\updates'
+    }
     $left = @()
     foreach ($f in $files) {
         if (-not (Test-Path -LiteralPath $f)) { continue }
-        try { Remove-Item -LiteralPath $f -Force -ErrorAction Stop } catch { $left += $f }
+        try { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction Stop } catch { $left += $f }
     }
     return $left
 }

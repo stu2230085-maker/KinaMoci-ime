@@ -1,0 +1,76 @@
+# KinaMoci の公式サイト
+
+<https://kinamoci.skyia.jp> のソースです。React と Vite で作り、Cloudflare Workers(静的アセット)で配ります。
+
+## 手元で動かす
+
+パッケージの管理は [Bun](https://bun.sh/) だけで行います(lock は `bun.lock` だけ。npm などは使いません)。
+
+```sh
+cd web
+git fetch --tags     # 「使い方」を、最新の版のタグから作るため
+bun install
+bun dev              # 書き換えながら見る
+bun run typecheck
+bun test
+bun run build        # bun build は Bun 自身の別の命令なので、run を付ける
+bun preview          # 公開するものと同じ形で見る(先に build する)
+```
+
+## どこに何があるか
+
+| 変えたいもの | 場所 |
+|---|---|
+| 動きの速さ、ばねの強さ、慣性の強さ | `src/motion.config.ts`(ここだけで調整できる) |
+| 色 | `src/styles/global.css` の CSS 変数 |
+| ページ | `src/pages/` |
+| 急ぎ打ちのお手本の文と、1 文の秒数 | `src/typing/sentences.ts` |
+| 「使い方」に載せる文書 | `build/documents.ts` の `GUIDE_DOCUMENTS` |
+| ドメイン、Cron、ログの設定 | `cloudflare.config.ts` |
+
+## 中身の作り方
+
+- **累計ダウンロード数と更新情報:** `worker/index.ts` が、1 時間ごとに GitHub のリリースを読んで KV に保存し、トップを開いたときに HTML に入れる。数えるのは、`v` で始まるタグのリリース(先行版も含む)の setup.exe と zip だけ。カードに出すのは、正式な版の新しい 3 つ。GitHub を読めなかったときは、前に保存したものを出す
+- **ダウンロード:** ボタンはサイトの短い URL につなぎ、`worker/index.ts` が GitHub のリリースのファイルそのものへ 302 で飛ばす。行き先は、上の情報と一緒に KV に保存する。回数は GitHub が数える
+  - `/download/windows`、`/download/windows-zip`: 最新の正式な版(先行版は含まない)の setup.exe と zip
+  - `/download/0.5.2/windows`、`/download/0.5.2/windows-zip`: その版のもの
+- **使い方:** ビルドのときに、最新の正式な版のタグから `docs/` の文書を読む。`main` から読まないのは、まだ出ていない機能を載せないため。新しい版を出しただけでは自動の公開は動かないので、出したあとに Cloudflare の画面でもう一度ビルドすると、文書が新しくなる
+- **プライバシーポリシー:** ビルドのときに、リポジトリの直下の `PRIVACY.md` から作る。ないときは `bun run deploy` が止まる
+- **急ぎ打ち:** 打った記録と結果は、ブラウザのタブの中(`sessionStorage`)だけに置く。送る仕組みはない
+
+日本語のフォントは、ビルドのときにサイトで使う字だけに絞り(`build/fonts.ts`)、よく使うものを `<head>` で先に読み込む。字はコードと文書から自動で集める。ビルドのあとに出たリリースの説明などで足りない字は、分割したフォントから補う。
+
+見た人の情報は集めない。フォントも自分で配り、ほかの会社のサーバーからは何も読み込まない(`public/_headers` の Content-Security-Policy で、ブラウザにも止めさせる)。Cloudflare がページにスクリプトを差し込まないように、`Cache-Control` に `no-transform` も付ける。
+
+## 公開する
+
+`web/` か `PRIVACY.md` の変更が `main` に入ると、Cloudflare の Workers Builds が自動で公開する(ルートは `web`、ビルドは `bun install --frozen-lockfile && bun run build`、デプロイは `bun run deploy`)。
+
+手で公開するのは、自動の公開が使えないときだけ。**持ち主が行うか、持ち主に確かめてから行う。** `bunx cf auth login` でログインし、最新の `main` で次を実行する。終わったら `bunx cf auth logout` でログインの情報を消す。
+
+```sh
+bun run deploy
+```
+
+KV は、最初の公開のときに作られる。
+
+GitHub の API は、トークンなしだと、同じ IP アドレスからの回数の制限(1 時間に 60 回)にかかりやすい。Workers は IP アドレスをほかの人と分け合うので、公開の情報を読むだけのトークンを、`GITHUB_TOKEN` という名前のシークレットに入れておくと確実になる。
+
+## 版
+
+サイトの変更で、IME の版は上げない。
+
+- `release-please-config.json` の `exclude-paths` で、`web/` だけを変えたコミットを、版の計算から外している
+- `web/` の外のファイルも一緒に変えた PR には、これが効かない。そのため、サイトの PR の題は `chore(web):` にする(`feat:` と `fix:` は、IME のリリースの説明文にも使われる)
+
+依存の更新は、IME のほかの依存と同じく Renovate が週に 1 回 PR を作る(`renovate.json`)。
+
+## ライセンス
+
+コードは、リポジトリのほかの部分と同じ MIT OR Apache-2.0 です。フォント(Zen Kaku Gothic New、Rethink Sans、IBM Plex Mono)は SIL Open Font License 1.1 です。使っているもののライセンスの全文は、ビルドすると `licenses/` にできます。
+
+作るときだけ使う依存には、次のものもあります。どれも Vite と Cloudflare の道具が使うもので、公開するファイルには入りません。
+
+- lightningcss: MPL-2.0
+- sharp(libvips を含む): Apache-2.0 と LGPL-3.0-or-later
+- @speed-highlight/core: CC0-1.0

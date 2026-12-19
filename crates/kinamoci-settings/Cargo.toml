@@ -12,6 +12,8 @@ publish.workspace = true
 kinamoci-ipc.workspace = true
 # ユーザー辞書の取り込みの読み取り(src/user_words.rs)
 kinamoci-core.workspace = true
+# 更新の確かめ(src/update_check.rs)。リリースの一覧を読む・版を選ぶ・記録
+kinamoci-update = { path = "../kinamoci-update" }
 # GPUI は、gpui-component の作者が出している Zed の GPUI のスナップショット(gpui-pre)。
 # 版が変わると API も変わるので、組になる版を「=」で固定する。上げるときは、全部まとめて上げる。
 gpui = { package = "gpui-pre", version = "=0.3.16" }
@@ -24,12 +26,20 @@ futures = "0.3"
 serde_json = "1"
 
 # 解除の結果のメッセージと、解除の画面に入力メソッドを読み込ませないため(src/uninstall.rs)
+# 更新の確かめのオンオフ(レジストリ)・打っている最中かどうか・Windows の通知(src/update_check.rs)
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
 features = [
+    "Data_Xml_Dom",
+    "Foundation",
+    "UI_Notifications",
     "Win32_Storage_FileSystem",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_WinRT",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_Ime",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ]

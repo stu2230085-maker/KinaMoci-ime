@@ -21,6 +21,7 @@ while IFS= read -r f || [ -n "$f" ]; do
     .github/workflows/ci.yml | .github/scripts/*) all ;;
     .github/*) ;;
     experiments/*) ;; # ワークスペースの外で、CI は扱わない
+    web/*) ;;         # 公式サイト。web.yml が扱う
     Cargo.toml | */Cargo.toml | Cargo.lock) rust=true deps=true ;;
     deny.toml | about.toml) deps=true ;;
     packaging/check-version-info.ps1) rust=true scripts=true installer=true ;; # test (windows) も使う

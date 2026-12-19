@@ -17,6 +17,7 @@
 //! ```
 //!
 
+mod candidates;
 mod ejdict;
 mod licenses;
 mod mozc;
@@ -80,6 +81,15 @@ enum Command {
         /// コストの下限
         #[arg(long, default_value_t = 3500)]
         cost_min: i32,
+    },
+    /// Mozc の記号・絵文字・顔文字・単漢字・異体字から、候補に足す表(data/candidates)を作る
+    ImportCandidates {
+        /// scripts/fetch/mozc.sh で取得した場所
+        #[arg(long, default_value = "work/sources/mozc")]
+        source: PathBuf,
+        /// 出力するディレクトリ
+        #[arg(long, default_value = "data/candidates")]
+        out_dir: PathBuf,
     },
     /// SudachiDict の名詞から、基本の辞書にない語の辞書パック(sudachi.kmdic)を作る
     ImportSudachi {
@@ -215,6 +225,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             sources,
             out_dir,
         } => import_mozc(&source, &sources, &out_dir),
+        Command::ImportCandidates { source, out_dir } => {
+            for (name, keys, items) in candidates::import(&source, &out_dir)? {
+                println!("{name}: 見出し {keys}、候補 {items}");
+            }
+            Ok(())
+        }
         Command::ImportEjdict {
             source,
             terms,

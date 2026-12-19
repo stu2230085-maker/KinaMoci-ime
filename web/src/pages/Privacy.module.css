@@ -1,0 +1,40 @@
+.main {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 56px 24px 104px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.heading {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.heading h1 {
+  font-size: clamp(30px, 8vw, 40px);
+  font-weight: 900;
+}
+
+.heading p {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.main .summary {
+  gap: 10px;
+  padding: 24px 28px;
+  background: var(--surface);
+  border: 1.5px solid var(--ink);
+  border-radius: 8px;
+}
+
+.main .summary h2 {
+  margin: 0;
+  padding: 0;
+  border: none;
+  font-size: 18px;
+}

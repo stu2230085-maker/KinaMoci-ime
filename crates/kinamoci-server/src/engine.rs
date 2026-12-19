@@ -75,6 +75,7 @@ pub fn load(data_dir: &Path) -> Result<Loaded, String> {
     let mut converter =
         Converter::new(dictionaries, connection).map_err(|e| format!("変換器を作れません: {e}"))?;
     converter.set_penalties(Penalties::default());
+    converter.use_candidate_data();
     Ok(Loaded {
         converter,
         dictionaries: infos,

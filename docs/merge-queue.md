@@ -15,6 +15,7 @@ PR のマージを、Mergify のマージキューに任せる設定です。設
 - **ぶつかったら、キューから外れる。** 理由は、Mergify が PR に書く。PR のブランチは、勝手に直さない。自分で載せ直して push する
 - **release-please の PR(`chore(main): release ...`)は、ラベルがあっても入れない。** リリースは、持ち主が手で押す
 - キューは、1 つずつ確かめる
+- **CI を待つのは 30 分まで**(`checks_timeout`)。超えると、キューから外れる。書かないと、最近の CI の時間から自動で決まるので、依存が増えてビルドに時間がかかる PR(#239)が、検査の途中で外れた。止まった CI があると、次の PR も最大 30 分待つ
 - 自動で入れるのは `merge_protections_settings.auto_merge_conditions`、入れてよい PR の条件は `queue_rules` の `queue_conditions`。古い `pull_request_rules` の `queue` は、使わない(Mergify が廃止の予定)
 - 競合を知らせるコメントは、キューに入っているときだけ、Mergify が出す。入る前の競合は、条件に合わないので、入らないだけ
 

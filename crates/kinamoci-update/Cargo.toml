@@ -1,0 +1,33 @@
+[package]
+name = "kinamoci-update"
+description = "KinaMoci の更新の確かめ(リリースの一覧を読む・版を選ぶ・ダウンロード・本物かの確かめ)。画面はない"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# 版の比べ方(0.6.0-alpha.1 < 0.6.0-beta.1 < 0.6.0)
+semver = { version = "1", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# SHA256SUMS.txt との照合
+sha2 = "0.10"
+# 来歴の証明(sigstore の束)の確かめ。鍵の一覧は sigstore-trust-root に入っているものを埋め込み、
+# ネットから取り直さない(reqwest・tokio は入らない)
+# (sigstore-verify の既定では、鍵の一覧を取り直す機能 tuf は入らない。trust_root と types は、sigstore-verify から使う)
+sigstore-verify = "0.18"
+# sigstore-verify の暗号の部品(aws-lc-rs)が使う C のライブラリ。0.39 から OpenSSL のライセンスが外れたので、
+# それより古い版にならないように、下限だけを決める(持ち主の指示、2026-12-18)
+# prebuilt-nasm: Windows x64 で NASM がないとき、aws-lc に入っている組み立て済みのアセンブリを使う
+# (NASM がある環境では、NASM で組み立てる)。手元の PC に NASM を入れなくてもビルドできるように
+aws-lc-sys = { version = ">=0.39", default-features = false, features = ["prebuilt-nasm"] }
+
+# GitHub から読むのは WinHTTP(Windows のプロキシの設定をそのまま使う。TLS の部品を足さない)
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = ["Win32_Networking_WinHttp"]
+
+[lints]
+workspace = true

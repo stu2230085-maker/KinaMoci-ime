@@ -1,0 +1,40 @@
+.footer {
+  background: var(--panel);
+  color: #D8CBB4;
+}
+
+.inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 36px 24px 48px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 14px;
+}
+
+.license {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.name {
+  font-family: var(--font-latin);
+  font-weight: 800;
+  font-size: 18px;
+  color: #F3EBDD;
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+
+.links a {
+  color: #F3EBDD;
+}

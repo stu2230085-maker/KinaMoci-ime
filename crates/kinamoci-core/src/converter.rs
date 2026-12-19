@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use kinamoci_dict::ngram::NgramModel;
 use kinamoci_dict::{Connection, Dictionary};
 
+use crate::candidate_data::CandidateData;
 use crate::lattice::{Lattice, Node, Origin, UnknownWord};
 use crate::penalty::{Penalties, PosKinds};
 use crate::userdict::{Pos, SharedUserDictionary};
@@ -148,6 +149,8 @@ pub struct Converter {
     pub(crate) language_model: OnceLock<(NgramModel, f64)>,
     /// 1 文字の予測に使う語(`crate::predict`)。予測の索引と一緒に作る
     pub(crate) first_words: OnceLock<crate::predict::FirstWords>,
+    /// 候補に足す記号・絵文字などの表。付けなければ使わない
+    candidate_data: OnceLock<CandidateData>,
 }
 
 impl Converter {
@@ -204,7 +207,18 @@ impl Converter {
             penalties: Penalties::default(),
             language_model: OnceLock::new(),
             first_words: OnceLock::new(),
+            candidate_data: OnceLock::new(),
         })
+    }
+
+    /// Space で変換したときの候補に、埋め込みの記号・絵文字・顔文字・単漢字・異体字の表を使う。
+    pub fn use_candidate_data(&self) {
+        self.candidate_data.get_or_init(CandidateData::builtin);
+    }
+
+    /// 候補に足す記号・絵文字などの表([`Converter::use_candidate_data`] を呼んだときだけ)。
+    pub(crate) fn candidate_data(&self) -> Option<&CandidateData> {
+        self.candidate_data.get()
     }
 
     /// 英単語の辞書(辞書パックの名前が `english`)が、辞書の何番目か。なければ `None`。

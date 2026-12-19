@@ -1,0 +1,172 @@
+name: Prerelease
+
+# 先行版(Alpha・Beta)を作る。手で動かしたときだけ。正式な版は release.yml。
+# 「公開する」に印を付けると、タグと、GitHub の「先行リリース」を作る(公開なので、1 回ごとに持ち主が決める)。
+# 印を付けなければ、作るだけ(実行の画面に残る)。説明は docs/release.md の「先行版」。
+#
+# このファイルの名前を変えるときは、kinamoci-update の ALLOWED_SIGNERS も直す(来歴の証明の作り手の名前になる)。
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 通道
+        type: choice
+        options: [alpha, beta]
+        default: alpha
+      base:
+        description: 次の正式な版(0.6.0 など)。空なら、開いているリリース PR の版
+        type: string
+        required: false
+      publish:
+        description: 公開する(タグと先行リリースを作る。main だけ)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prerelease
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: 公開は main からだけ
+        if: ${{ inputs.publish && github.ref != 'refs/heads/main' }}
+        run: |
+          echo "::error::公開できるのは main からだけです(来歴の証明が、main から作ったものだけを認めるため)"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # 前のタグからのコミットを数える
+          persist-credentials: false
+      - run: bash scripts/release/test-prerelease.sh
+      - name: 版の名前を決める
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHANNEL: ${{ inputs.channel || 'alpha' }}
+          BASE: ${{ inputs.base }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE" ]; then
+            title=$(gh pr list --head release-please--branches--main --state open --json title --jq '.[0].title // empty')
+            BASE=$(sed -nE 's/^chore\(main\): release ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' <<<"$title")
+            [ -n "$BASE" ] || { echo "::error::開いているリリース PR がありません。次の正式な版(base)を指定してください"; exit 1; }
+          fi
+          version=$(git tag --list | scripts/release/next-prerelease.sh "$CHANNEL" "$BASE")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "::notice::$version を作ります"
+      - name: 説明文を作る
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          scripts/release/prerelease-notes.sh "$VERSION" > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: notes.md
+          retention-days: 7
+
+  # ビルドには、書き込みの権限を渡さない。公開は、次の publish だけが行う
+  package:
+    needs: plan
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 版を、先行版の名前に替える(コミットはしない)
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: scripts/release/set-version.sh "$VERSION"
+      - uses: ./.github/actions/build-package
+        with:
+          version: ${{ needs.plan.outputs.version }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: KinaMoci-windows-x64
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [plan, package]
+    if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: KinaMoci-windows-x64
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+      - name: ファイルがそろっていて、ハッシュが合うこと
+        run: |
+          set -euo pipefail
+          cd dist
+          [ -s "KinaMoci-$VERSION-setup.exe" ] && [ -s "KinaMoci-$VERSION-windows-x64.zip" ]
+          tr -d '\r' < SHA256SUMS.txt | sha256sum -c -
+      - name: このリポジトリのワークフローで作られた証明を付ける
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.zip
+            dist/*-setup.exe
+      # 添付がそろうまでは下書きで、そのあと公開される(gh の動き)。「最新のリリース」にはしない
+      - name: 先行リリースを作る
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cp "$BUNDLE" "dist/KinaMoci-$VERSION.sigstore.json"
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "v$VERSION" --notes-file notes.md \
+            dist/*.zip dist/*-setup.exe dist/SHA256SUMS.txt dist/*.sigstore.json
+      # 公開したものを取り直して、確かめる。1 つでも合わなければ、ワークフローが赤になる
+      - name: 公開したものを確かめる
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          mkdir verify
+          gh release download "$tag" --dir verify
+          cd verify
+          ls -l
+          tr -d '\r' < SHA256SUMS.txt | sha256sum -c -
+          for f in *.zip *-setup.exe; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --bundle "KinaMoci-$VERSION.sigstore.json" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/prerelease.yml" --source-ref refs/heads/main
+          done
+          state=$(gh release view "$tag" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')
+          [ "$state" = 'false true' ] || { echo "::error::先行リリースとして公開されていません($state)"; exit 1; }
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$latest" != *-* ]] || { echo "::error::「最新のリリース」が先行版($latest)になっています"; exit 1; }
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          [ "$commit" = "$GITHUB_SHA" ] || { echo "::error::タグが、ビルドしたコミットを指していません($commit)"; exit 1; }
+          echo "ハッシュ・来歴・先行リリースの印・タグ: OK"

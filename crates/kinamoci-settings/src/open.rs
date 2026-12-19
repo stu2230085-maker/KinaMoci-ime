@@ -13,11 +13,12 @@ pub enum Page {
     Dictionaries,
     UserWords,
     Learning,
+    Update,
     About,
 }
 
 impl Page {
-    pub const ALL: [Page; 9] = [
+    pub const ALL: [Page; 10] = [
         Page::Home,
         Page::Usage,
         Page::Appearance,
@@ -26,6 +27,7 @@ impl Page {
         Page::Dictionaries,
         Page::UserWords,
         Page::Learning,
+        Page::Update,
         Page::About,
     ];
 
@@ -39,6 +41,7 @@ impl Page {
             Page::Dictionaries => "辞書パック",
             Page::UserWords => "ユーザー辞書",
             Page::Learning => "学習",
+            Page::Update => "更新",
             Page::About => "KinaMoci について",
         }
     }
@@ -58,6 +61,7 @@ pub fn page_from_args(mut args: impl Iterator<Item = String>) -> Option<Page> {
         "dictionaries" => Some(Page::Dictionaries),
         "user-words" => Some(Page::UserWords),
         "learning" => Some(Page::Learning),
+        "update" => Some(Page::Update),
         _ => None,
     }
 }

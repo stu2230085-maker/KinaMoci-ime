@@ -1,0 +1,8 @@
+/node_modules/
+/dist/
+/.fonts/
+/.cloudflare/
+/.dev.vars*
+/.env*
+# デザインのモック(手元だけに置く)
+/docs/

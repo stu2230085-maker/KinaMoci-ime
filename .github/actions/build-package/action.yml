@@ -1,0 +1,103 @@
+name: 配るものを作る
+description: ビルドして、辞書を作り、zip・setup.exe・SHA256SUMS.txt を dist/ に作る(Windows のランナー用。リリースには何もしない)
+
+# release.yml(正式な版)と prerelease.yml(Alpha・Beta)が使う。同じ手順で作るため、ここにまとめている。
+# 再利用のワークフロー(workflow_call)にはしない。来歴の証明の作り手の名前が、呼んだ側ではなく、そのワークフローになるため
+# (kinamoci-update の ALLOWED_SIGNERS は、release.yml と prerelease.yml だけを認める)。
+#
+# RUSTFLAGS は設定しない。設定すると .cargo/config.toml が効かなくなり、C ランタイムが静的に取り込まれない。
+# 配るものなので、ビルドのキャッシュも使わない
+inputs:
+  version:
+    description: 版。省くと、Cargo.toml の版
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Rust と cargo-about を用意する
+      shell: bash
+      env:
+        # cargo-about は、ビルドせず、配布されている実行ファイルを照合して使う。版を替えるときは、ハッシュも一緒に直す
+        ABOUT_VERSION: 0.9.3
+        ABOUT_SHA256: 9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02
+      run: |
+        rustup update stable --no-self-update
+        rustup default stable
+        cd "$(cygpath -u "$RUNNER_TEMP")"
+        name="cargo-about-$ABOUT_VERSION-x86_64-pc-windows-msvc"
+        curl -fsSL --retry 3 -O "https://github.com/EmbarkStudios/cargo-about/releases/download/$ABOUT_VERSION/$name.tar.gz"
+        echo "$ABOUT_SHA256  $name.tar.gz" | sha256sum --check --strict -
+        tar -xzf "$name.tar.gz"
+        cygpath -w "$PWD/$name" >> "$GITHUB_PATH"
+    - name: ビルドする
+      shell: pwsh
+      run: cargo build --release --locked -p kinamoci-tsf -p kinamoci-server -p kinamoci-settings -p kinamoci-dictool
+    - name: 辞書の元データを取得する
+      shell: bash
+      run: |
+        scripts/fetch/mozc.sh
+        scripts/fetch/sudachi.sh
+    - name: 辞書を作る
+      shell: pwsh
+      run: |
+        target/release/kinamoci-dictool.exe import-mozc
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        target/release/kinamoci-dictool.exe import-sudachi
+    # 地名パック(zipcode.kmdic)は、リポジトリの TSV から作る(ネットワークなし。郵便番号データは毎月更新され、古い版は配られないため)。
+    # 基本の辞書にある語を除くので、--base に 2 つとも渡す(docs/packs.md)
+    - name: 地名パックを作る
+      shell: pwsh
+      run: |
+        target/release/kinamoci-dictool.exe build-pack data/packs/zipcode.tsv --source zipcode --name zipcode --description "日本郵便 郵便番号データ(地名)" --sources-dir data/packs --base build/base-mozc.kmdic --base build/sudachi.kmdic --connection build/mozc.kmcon -o build/zipcode.kmdic
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    # 英単語の辞書パック(english.kmdic)は、EJDict-hand を取得して作る。活用形と自作の技術用語(data/english/terms.txt。出典 kinamoci-terms)も、import-ejdict が足す。版はコミットの SHA で固定し、sha256 を確かめる
+    # (sources.toml の [sources.ejdict]。作り方は docs/english-pack.md)
+    - name: 英単語の元データを取得する
+      shell: bash
+      run: scripts/fetch/ejdict.sh
+    - name: 英単語の辞書パックを作る
+      shell: pwsh
+      run: |
+        target/release/kinamoci-dictool.exe import-ejdict
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        target/release/kinamoci-dictool.exe build-pack work/packs/ejdict.tsv --source ejdict --source kinamoci-terms --name english --description "EJDict-hand(CC0)の見出しの英単語と活用形、自作の技術用語" -o build/english.kmdic
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: 言語モデルを取得して、照合する
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        # docs/corpus.md の「配るモデル」と同じ値。モデルを替えるときは、タグと一緒に直す
+        LM_TAG: lm-v1
+        LM_SHA256: e3e6e20bc6383570ce5224a0bef09da38211b698525f79fba142f5271694d3dc
+      run: |
+        gh release download "$LM_TAG" --repo "$GITHUB_REPOSITORY" --pattern lm.kmlm --dir build
+        echo "$LM_SHA256  build/lm.kmlm" | sha256sum --check --strict -
+    - name: 依存している crate のライセンスの一覧を作る
+      shell: pwsh
+      run: cargo about generate --workspace --locked --fail -o THIRD-PARTY-LICENSES.html packaging/about.hbs
+    - name: zip を作る
+      shell: powershell
+      env:
+        VERSION: ${{ inputs.version }}
+      # run の中身は、BOM なしの一時ファイルとして 5.1 に渡されるので、ASCII だけにする
+      run: |
+        $version = $env:VERSION
+        if (-not $version) {
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+        }
+        packaging/package.ps1 -Version $version -ThirdPartyLicenses THIRD-PARTY-LICENSES.html
+    - name: ウィザード(setup.exe)を作る
+      shell: powershell
+      run: |
+        $zip = Get-ChildItem dist -Filter *.zip
+        $package = Join-Path $zip.DirectoryName $zip.BaseName
+        $version = (Get-Content (Join-Path $package 'VERSION') -TotalCount 1)
+        packaging/get-inno.ps1 -Dir "$env:RUNNER_TEMP\inno"
+        & "$env:RUNNER_TEMP\inno\ISCC.exe" /Q "/DAppVersion=$version" "/DPackageDir=$package" "/O$($zip.DirectoryName)" packaging\kinamoci.iss
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $setup = Get-ChildItem dist -Filter *-setup.exe
+        packaging/check-version-info.ps1 -Version $version -Files $setup.FullName
+        $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
+        Add-Content -Path dist/SHA256SUMS.txt -Value "$hash  $($setup.Name)" -Encoding ASCII

@@ -40,6 +40,10 @@ pub enum Key {
     PageDown,
     /// 入力モードの切り替え(半角/全角キー)
     ToggleMode,
+    /// 変換キー。入力中は Space と同じ。入力中でなければ、設定 `keys.henkan` に従う
+    Henkan,
+    /// 無変換キー。入力中は、カタカナとひらがなの行き来。入力中でなければ、設定 `keys.muhenkan` に従う
+    Muhenkan,
     /// F7。Ctrl+F7 は、ユーザー辞書への登録(変換中は、選んでいる候補を登録。入力中は、登録の窓を開く)。Ctrl なしは、`Other` と同じ
     #[serde(rename = "f7")]
     F7,

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.2](https://github.com/Ya-hari/KinaMoci-ime/compare/v0.5.1...v0.5.2) (2026-12-18)
+
+
+### 修正
+
+* サーバーがエラーを返しても、接続を捨てず、「準備中です」にしない ([#234](https://github.com/Ya-hari/KinaMoci-ime/issues/234)) ([aa6b247](https://github.com/Ya-hari/KinaMoci-ime/commit/aa6b2476130939a573c8bf2a23c77423af9c8262))
+* 日本語キーボードのカタカナひらがなキーで日本語に、英数キーで英語にする ([#240](https://github.com/Ya-hari/KinaMoci-ime/issues/240)) ([645461f](https://github.com/Ya-hari/KinaMoci-ime/commit/645461ff69e9be8606a46fae96070f8aee7161c9))
+
 ## [0.5.1](https://github.com/Ya-hari/KinaMoci-ime/compare/v0.5.0...v0.5.1) (2026-12-18)
 
 

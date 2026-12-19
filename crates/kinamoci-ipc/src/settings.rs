@@ -178,6 +178,50 @@ impl Default for Conversion {
     }
 }
 
+/// 割り当てを変えられるキーで、入力モードをどうするか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyAssign {
+    /// 日本語(ひらがな)にする
+    ImeOn,
+    /// 英語(直接入力)にする
+    ImeOff,
+    /// 切り替える
+    Toggle,
+    /// アプリに渡す
+    None,
+}
+
+impl KeyAssign {
+    /// 設定ファイルに書く値。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            KeyAssign::ImeOn => "ime_on",
+            KeyAssign::ImeOff => "ime_off",
+            KeyAssign::Toggle => "toggle",
+            KeyAssign::None => "none",
+        }
+    }
+}
+
+/// キーの割り当て。変換・無変換は、入力中でないときの動き(入力中の動きは、決まっている)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keys {
+    pub henkan: KeyAssign,
+    pub muhenkan: KeyAssign,
+    pub ctrl_space: KeyAssign,
+}
+
+impl Default for Keys {
+    fn default() -> Keys {
+        Keys {
+            henkan: KeyAssign::ImeOn,
+            muhenkan: KeyAssign::ImeOff,
+            ctrl_space: KeyAssign::None,
+        }
+    }
+}
+
 /// 学習(選んだ候補を覚えて、次から上に出す)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Learning {
@@ -202,6 +246,7 @@ pub struct TypoRecord {
 pub struct Settings {
     pub appearance: Appearance,
     pub conversion: Conversion,
+    pub keys: Keys,
     pub learning: Learning,
     pub typo_record: TypoRecord,
     /// 利用者の、アプリごとの最初の入力モード。組み込みの一覧より先に見る
@@ -537,6 +582,26 @@ impl Settings {
             &mut settings.learning.enabled,
             &mut warnings,
         );
+        let keys = &mut settings.keys;
+        for (name, out) in [
+            ("henkan", &mut keys.henkan),
+            ("muhenkan", &mut keys.muhenkan),
+            ("ctrl_space", &mut keys.ctrl_space),
+        ] {
+            let Some(value) = lookup(root, &["keys", name]) else {
+                continue;
+            };
+            match KeyAssign::deserialize(value) {
+                Ok(assign) => *out = assign,
+                Err(_) => warnings.push(Warning::new(
+                    &format!("keys.{name}"),
+                    format!(
+                        "\"ime_on\"・\"ime_off\"・\"toggle\"・\"none\" のどれでもありません。既定値(\"{}\")にしました",
+                        out.as_str()
+                    ),
+                )),
+            }
+        }
         if let Some(value) = lookup(root, &["conversion", "live_space"]) {
             match SpaceClause::deserialize(value) {
                 Ok(space) => settings.conversion.live_space = space,
@@ -587,6 +652,7 @@ impl Settings {
         let mut value = json!({});
         self.apply_to(&mut value);
         value["learning"] = serde_json::to_value(self.learning).expect("JSON にできる");
+        value["keys"] = serde_json::to_value(self.keys).expect("JSON にできる");
         value["default_initial_mode"] =
             serde_json::to_value(self.default_initial_mode).expect("文字列");
         value["app_modes"] = serde_json::to_value(&self.app_modes).expect("JSON にできる");
@@ -595,7 +661,7 @@ impl Settings {
 
     /// `raw` の、知っているキーだけを書き換える(知らないキーは、そのまま残す)。
     ///
-    /// `app_modes`・`learning`・`default_initial_mode` は、**書き換えない**(設定画面に、まだ編集の項目がない。
+    /// `app_modes`・`keys`・`learning`・`default_initial_mode` は、**書き換えない**(設定画面に、まだ編集の項目がない。
     /// 書き戻すと、読めなかった行や、新しい版が足した項目を、消してしまうため)。
     pub fn apply_to(&self, raw: &mut Value) {
         if !raw.is_object() {
@@ -1151,5 +1217,43 @@ mod tests {
                 "later": 1
             })
         );
+    }
+
+    #[test]
+    fn key_bindings_are_read_checked_and_kept_on_save() {
+        let mut raw = json!({"format": FORMAT, "version": 1, "keys": {
+            "henkan": "toggle", "muhenkan": "katakana", "ctrl_space": "ime_off", "note": "future"
+        }});
+        let loaded = Settings::from_value(&raw);
+        assert_eq!(loaded.settings.keys.henkan, KeyAssign::Toggle);
+        // 知らない値は、その項目だけ既定値にする
+        assert_eq!(loaded.settings.keys.muhenkan, KeyAssign::ImeOff);
+        assert_eq!(loaded.settings.keys.ctrl_space, KeyAssign::ImeOff);
+        assert_eq!(loaded.warnings.len(), 1);
+        assert_eq!(loaded.warnings[0].key, "keys.muhenkan");
+        // 設定画面に項目ができるまで、保存では書き換えない
+        let before = raw["keys"].clone();
+        loaded.settings.apply_to(&mut raw);
+        assert_eq!(raw["keys"], before);
+        // サーバーが返す全体の形には入り、読み直せる
+        let again = Settings::from_value(&loaded.settings.to_value());
+        assert_eq!(again.settings, loaded.settings);
+        assert!(again.warnings.is_empty());
+    }
+
+    #[test]
+    fn key_bindings_default_to_on_off_and_pass() {
+        assert_eq!(
+            serde_json::to_value(Keys::default()).unwrap(),
+            json!({"henkan": "ime_on", "muhenkan": "ime_off", "ctrl_space": "none"})
+        );
+        for assign in [
+            KeyAssign::ImeOn,
+            KeyAssign::ImeOff,
+            KeyAssign::Toggle,
+            KeyAssign::None,
+        ] {
+            assert_eq!(serde_json::to_value(assign).unwrap(), assign.as_str());
+        }
     }
 }
