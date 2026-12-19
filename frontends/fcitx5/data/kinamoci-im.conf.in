@@ -1,0 +1,7 @@
+[InputMethod]
+Name=KinaMoci
+Icon=fcitx-kinamoci
+Label=き
+LangCode=ja
+Addon=kinamoci
+Configurable=False

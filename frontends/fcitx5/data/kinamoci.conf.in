@@ -1,0 +1,9 @@
+[Addon]
+Name=KinaMoci
+Comment=KinaMoci Japanese Input Method
+Category=InputMethod
+Version=@PROJECT_VERSION@
+Library=kinamoci
+Type=SharedLibrary
+OnDemand=True
+Configurable=False
