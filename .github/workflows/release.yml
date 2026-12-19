@@ -70,7 +70,7 @@ jobs:
 
   package:
     needs: release-please
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.release-please.outputs.release_created == 'true') }}
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.linux_release_tag == '') || needs.release-please.outputs.release_created == 'true') }}
     runs-on: windows-latest
     permissions:
       contents: write
