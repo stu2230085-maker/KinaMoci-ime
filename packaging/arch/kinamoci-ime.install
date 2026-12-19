@@ -1,0 +1,20 @@
+post_install() {
+    cat <<'EOF'
+==> KinaMoci を導入しました。
+==> 1. ユーザー単位でサーバーを自動起動する:
+       systemctl --user daemon-reload
+       systemctl --user enable --now kinamoci-server.service
+==> 2. 辞書ファイルを配置する(未配置の場合):
+       ~/.local/share/kinamoci/data/ または /usr/share/kinamoci/data/
+==> 3. fcitx5 を再起動し、fcitx5-configtool で「KinaMoci」を追加する:
+       fcitx5 -r
+EOF
+}
+
+post_upgrade() {
+    post_install
+}
+
+pre_remove() {
+    echo "==> 必要であれば 'systemctl --user disable --now kinamoci-server.service' でサービスを停止してください。"
+}
