@@ -12,7 +12,7 @@ jobs:
   attribution: # マージの必須条件。名前を変えるときは、ルールセットも直す
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha }}
