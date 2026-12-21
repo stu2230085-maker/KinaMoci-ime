@@ -18,7 +18,7 @@ kinamoci-update = { path = "../kinamoci-update" }
 # 版が変わると API も変わるので、組になる版を「=」で固定する。上げるときは、全部まとめて上げる。
 gpui = { package = "gpui-pre", version = "=0.3.16" }
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
-gpui-component = "=0.13.0"
+gpui-component = "=1.1.0"
 gpui-base = "=0.13.0"
 # 通信や解除のスレッドから、画面に知らせる(GPUI も使っている)
 futures = "0.3"
