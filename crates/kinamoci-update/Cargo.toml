@@ -13,7 +13,7 @@ semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # SHA256SUMS.txt との照合
-sha2 = "0.10"
+sha2 = "0.11"
 # 来歴の証明(sigstore の束)の確かめ。鍵の一覧は sigstore-trust-root に入っているものを埋め込み、
 # ネットから取り直さない(reqwest・tokio は入らない)
 # (sigstore-verify の既定では、鍵の一覧を取り直す機能 tuf は入らない。trust_root と types は、sigstore-verify から使う)
@@ -26,7 +26,7 @@ aws-lc-sys = { version = ">=0.39", default-features = false, features = ["prebui
 
 # GitHub から読むのは WinHTTP(Windows のプロキシの設定をそのまま使う。TLS の部品を足さない)
 [target.'cfg(windows)'.dependencies.windows]
-version = "0.62"
+version = "0.101"
 features = ["Win32_Networking_WinHttp"]
 
 [lints]
