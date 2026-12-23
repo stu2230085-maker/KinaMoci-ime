@@ -1,0 +1,62 @@
+# Maintainer: KinaMoci contributors
+pkgname=kinamoci-ime-git
+pkgver=0.5.2
+pkgrel=1
+pkgdesc="KinaMoci Japanese Input Method (server + fcitx5 addon)"
+arch=('x86_64')
+url="https://github.com/Ya-hari/KinaMoci-ime"
+license=('MIT OR Apache-2.0')
+depends=('fcitx5' 'gcc-libs' 'glibc')
+makedepends=('cargo' 'cmake' 'gcc' 'nlohmann-json' 'pkgconf')
+provides=('kinamoci-ime')
+conflicts=('kinamoci-ime')
+install=kinamoci-ime.install
+source=()
+sha256sums=()
+
+# ローカルのリポジトリルートからビルドする用:
+#   cd packaging/arch && makepkg -si
+_repo_root="${startdir}/../.."
+
+build() {
+    cd "${_repo_root}"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR="${srcdir}/target"
+    cargo build --release --locked -p kinamoci-server
+
+    cmake -S "${_repo_root}/frontends/fcitx5" -B "${srcdir}/fcitx5-build" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DCMAKE_INSTALL_LIBDIR=lib \
+        -DKINAMOCI_BUILD_TESTS=OFF
+    cmake --build "${srcdir}/fcitx5-build" -j"$(nproc)"
+}
+
+package() {
+    install -Dm755 "${srcdir}/target/release/kinamoci-server" \
+        "${pkgdir}/usr/bin/kinamoci-server"
+    install -Dm755 "${srcdir}/target/release/kinamoci-ctl" \
+        "${pkgdir}/usr/bin/kinamoci-ctl"
+
+    DESTDIR="${pkgdir}" cmake --install "${srcdir}/fcitx5-build"
+
+    install -d "${pkgdir}/usr/lib/systemd/user"
+    sed "s|@BINDIR@|/usr/bin|g" \
+        "${_repo_root}/packaging/linux/kinamoci-server.service.in" \
+        > "${pkgdir}/usr/lib/systemd/user/kinamoci-server.service"
+    chmod 644 "${pkgdir}/usr/lib/systemd/user/kinamoci-server.service"
+
+    # リポジトリの build/ に生成済みの辞書があれば同梱する
+    if [[ -d "${_repo_root}/build" ]]; then
+        for f in "${_repo_root}/build"/*.kmdic "${_repo_root}/build"/*.kmcon "${_repo_root}/build"/*.kmlm; do
+            if [[ -f "${f}" ]]; then
+                install -Dm644 "${f}" "${pkgdir}/usr/share/kinamoci/data/$(basename "${f}")"
+            fi
+        done
+    fi
+
+    install -Dm644 "${_repo_root}/LICENSE-MIT" \
+        "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-MIT"
+    install -Dm644 "${_repo_root}/LICENSE-APACHE" \
+        "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-APACHE"
+}

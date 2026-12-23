@@ -200,3 +200,100 @@ jobs:
             dist/*-setup.exe
             dist/SHA256SUMS.txt
           retention-days: 7
+
+  package-linux:
+    needs: release-please
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.release-please.outputs.release_created == 'true') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name || github.sha }}
+          persist-credentials: false
+      - name: ビルドに必要なパッケージを入れる
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ pkg-config zstd unzip libfcitx5core-dev fcitx5-modules-dev nlohmann-json3-dev
+      - name: Rust と cargo-about を用意する
+        env:
+          ABOUT_VERSION: 0.9.3
+          ABOUT_SHA256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          cd "$RUNNER_TEMP"
+          name="cargo-about-$ABOUT_VERSION-x86_64-unknown-linux-musl"
+          curl -fsSL --retry 3 -O "https://github.com/EmbarkStudios/cargo-about/releases/download/$ABOUT_VERSION/$name.tar.gz"
+          echo "$ABOUT_SHA256  $name.tar.gz" | sha256sum --check --strict -
+          tar -xzf "$name.tar.gz"
+          echo "$PWD/$name" >> "$GITHUB_PATH"
+      - name: サーバー・辞書ツール・fcitx5 アドオンをビルドする
+        run: |
+          cargo build --release --locked -p kinamoci-server -p kinamoci-dictool
+          cmake -S frontends/fcitx5 -B "$RUNNER_TEMP/fcitx5-build" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DCMAKE_INSTALL_LIBDIR=lib \
+            -DKINAMOCI_BUILD_TESTS=OFF
+          cmake --build "$RUNNER_TEMP/fcitx5-build" -j"$(nproc)"
+      - name: 辞書の元データを取得する
+        run: |
+          scripts/fetch/mozc.sh
+          scripts/fetch/sudachi.sh
+          scripts/fetch/ejdict.sh
+      - name: 辞書を作る
+        run: |
+          target/release/kinamoci-dictool import-mozc
+          target/release/kinamoci-dictool import-sudachi
+          target/release/kinamoci-dictool build-pack data/packs/zipcode.tsv \
+            --source zipcode --name zipcode --description "日本郵便 郵便番号データ(地名)" \
+            --sources-dir data/packs --base build/base-mozc.kmdic --base build/sudachi.kmdic \
+            --connection build/mozc.kmcon -o build/zipcode.kmdic
+          target/release/kinamoci-dictool import-ejdict
+          target/release/kinamoci-dictool build-pack work/packs/ejdict.tsv \
+            --source ejdict --source kinamoci-terms --name english \
+            --description "EJDict-hand(CC0)の見出しの英単語と活用形、自作の技術用語" \
+            -o build/english.kmdic
+      - name: 言語モデルを取得して、照合する
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LM_TAG: lm-v1
+          LM_SHA256: e3e6e20bc6383570ce5224a0bef09da38211b698525f79fba142f5271694d3dc
+        run: |
+          gh release download "$LM_TAG" --repo "$GITHUB_REPOSITORY" --pattern lm.kmlm --dir build
+          echo "$LM_SHA256  build/lm.kmlm" | sha256sum --check --strict -
+      - name: 依存している crate のライセンスの一覧を作る
+        run: cargo about generate --workspace --locked --fail -o THIRD-PARTY-LICENSES.html packaging/about.hbs
+      - name: .tar.zst を作る
+        env:
+          VERSION: ${{ needs.release-please.outputs.version }}
+        run: |
+          args=(--fcitx5-build "$RUNNER_TEMP/fcitx5-build" --data-dir build --third-party-licenses THIRD-PARTY-LICENSES.html)
+          if [ -n "$VERSION" ]; then
+            args+=(--version "$VERSION")
+          fi
+          bash scripts/linux/package.sh "${args[@]}"
+      - name: このリポジトリのワークフローで作られた証明を付ける
+        if: needs.release-please.outputs.release_created == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.zst
+      - name: リリースに添付する
+        if: needs.release-please.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: gh release upload "$TAG" dist/*.tar.zst dist/*.tar.zst.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+      - name: 作ったものを残す(手で実行したとき)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: KinaMoci-linux-x86_64
+          path: |
+            dist/*.tar.zst
+            dist/*.tar.zst.sha256
+          retention-days: 7
