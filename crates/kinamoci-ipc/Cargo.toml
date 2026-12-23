@@ -28,5 +28,8 @@ features = [
 version = "0.62"
 features = ["Win32_System_Pipes"]
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [lints]
 workspace = true

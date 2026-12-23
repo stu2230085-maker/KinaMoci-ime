@@ -17,7 +17,7 @@ pub mod client;
 pub mod framing;
 pub mod ime;
 pub mod pipe;
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 pub mod pipe_stream;
 pub mod protocol;
 pub mod settings;

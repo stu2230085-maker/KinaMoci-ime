@@ -262,9 +262,71 @@ pub struct Loaded {
     pub warnings: Vec<Warning>,
 }
 
-/// `%APPDATA%\KinaMoci\settings.json`。
+/// 設定ファイルを置くディレクトリ(Windows: `%APPDATA%\KinaMoci`、Unix: `$XDG_CONFIG_HOME/kinamoci` または `$HOME/.config/kinamoci`)。
+pub fn config_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("KinaMoci"))
+    }
+    #[cfg(unix)]
+    {
+        xdg_dir("XDG_CONFIG_HOME", ".config")
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        None
+    }
+}
+
+/// 学習・記録などのデータを置くディレクトリ(Windows: `%LOCALAPPDATA%\KinaMoci`、Unix: `$XDG_DATA_HOME/kinamoci` または `$HOME/.local/share/kinamoci`)。
+pub fn data_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("KinaMoci"))
+    }
+    #[cfg(unix)]
+    {
+        xdg_dir("XDG_DATA_HOME", ".local/share")
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        None
+    }
+}
+
+/// ログなどの状態ファイルを置くディレクトリ(Windows: `%LOCALAPPDATA%\KinaMoci`、Unix: `$XDG_STATE_HOME/kinamoci` または `$HOME/.local/state/kinamoci`)。
+pub fn state_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("KinaMoci"))
+    }
+    #[cfg(unix)]
+    {
+        xdg_dir("XDG_STATE_HOME", ".local/state")
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        None
+    }
+}
+
+#[cfg(unix)]
+fn xdg_dir(env_key: &str, fallback_under_home: &str) -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(env_key).filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(dir).join("kinamoci"));
+    }
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(|home| {
+            PathBuf::from(home)
+                .join(fallback_under_home)
+                .join("kinamoci")
+        })
+}
+
+/// 設定ファイルの標準の場所(Windows: `%APPDATA%\KinaMoci\settings.json`、Unix: `$XDG_CONFIG_HOME/kinamoci/settings.json`)。
 pub fn default_path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("KinaMoci").join("settings.json"))
+    config_dir().map(|dir| dir.join("settings.json"))
 }
 
 fn is_accent(text: &str) -> bool {

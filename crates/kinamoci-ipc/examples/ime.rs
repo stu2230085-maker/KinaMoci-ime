@@ -7,7 +7,7 @@
 //!
 //! 先に `cargo run -p kinamoci-server -- --data-dir build` を動かしておくこと。名前を指定するときは、最後に `--pipe \\.\pipe\名前` を付ける。
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 fn main() {
     use std::time::Duration;
 
@@ -81,8 +81,8 @@ fn main() {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 fn main() {
-    eprintln!("IME 用パイプは、Windows でだけ動きます");
+    eprintln!("この OS には、まだ対応していません");
     std::process::exit(1);
 }

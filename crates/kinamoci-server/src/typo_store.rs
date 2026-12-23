@@ -16,14 +16,9 @@ pub const MAX_BYTES: u64 = 2 * 1024 * 1024;
 /// 1 行目(形式の印)。
 pub const HEADER: &str = "# kinamoci typo-log v1\tdate\tkind\ttyped\treading\tsurface";
 
-/// 標準の場所: `%LOCALAPPDATA%\KinaMoci\typo-log\typo-log.tsv`。
+/// 標準の場所(Windows: `%LOCALAPPDATA%\KinaMoci\typo-log\typo-log.tsv`、Unix: `$XDG_DATA_HOME/kinamoci/typo-log/typo-log.tsv`)。
 pub fn default_path() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|dir| {
-        PathBuf::from(dir)
-            .join("KinaMoci")
-            .join("typo-log")
-            .join("typo-log.tsv")
-    })
+    kinamoci_ipc::settings::data_dir().map(|dir| dir.join("typo-log").join("typo-log.tsv"))
 }
 
 /// 1 件を 1 行にする(`date` は `2026-12-13`)。タブと改行は、入らない(記録の前に弾いてあるが、念のため空白にする)。

@@ -11,13 +11,9 @@ use kinamoci_core::userdict::UserDictionary;
 
 use crate::log;
 
-/// 標準の場所: `%APPDATA%\KinaMoci\user-dictionary.tsv`(Roaming)。
+/// 標準の場所(Windows: `%APPDATA%\KinaMoci\user-dictionary.tsv`、Unix: `$XDG_CONFIG_HOME/kinamoci/user-dictionary.tsv`)。
 pub fn default_path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|dir| {
-        PathBuf::from(dir)
-            .join("KinaMoci")
-            .join("user-dictionary.tsv")
-    })
+    kinamoci_ipc::settings::config_dir().map(|dir| dir.join("user-dictionary.tsv"))
 }
 
 /// 読む。ファイルがなければ空。

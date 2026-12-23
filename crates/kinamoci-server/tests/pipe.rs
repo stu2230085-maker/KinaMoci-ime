@@ -1,7 +1,7 @@
-//! 本物の名前付きパイプでの、通しの確認(Windows のみ)。サーバーを同じプロセスの別スレッドで動かして、
-//! `kinamoci-ipc` のクライアントでつなぐ。パイプの名前は、テストごとに別(本物のサーバーと、ぶつからない)。
+//! 本物のパイプ/ソケットでの、通しの確認。サーバーを同じプロセスの別スレッドで動かして、
+//! `kinamoci-ipc` のクライアントでつなぐ。名前は、テストごとに別(本物のサーバーと、ぶつからない)。
 
-#![cfg(windows)]
+#![cfg(any(windows, unix))]
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,10 +14,34 @@ use kinamoci_server::pipe::{PipeError, run};
 use kinamoci_server::state::ServerState;
 
 fn unique_pipe(name: &str) -> String {
-    format!(
-        r"\\.\pipe\kinamoci-test-{}-{name}-control",
-        std::process::id()
-    )
+    #[cfg(windows)]
+    {
+        format!(
+            r"\\.\pipe\kinamoci-test-{}-{name}-control",
+            std::process::id()
+        )
+    }
+    #[cfg(unix)]
+    {
+        let dir = std::env::temp_dir().join(format!("kinamoci-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("control.sock").to_string_lossy().into_owned()
+    }
+}
+
+fn probe_pipe(pipe: &str) -> bool {
+    #[cfg(windows)]
+    {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(pipe)
+            .is_ok()
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::net::UnixStream::connect(pipe).is_ok()
+    }
 }
 
 fn temp_settings(name: &str) -> PathBuf {
@@ -35,18 +59,13 @@ fn start(pipe: &str, state: &Arc<ServerState>) -> std::thread::JoinHandle<Result
     let (pipe_owned, state) = (pipe.to_string(), Arc::clone(state));
     let handle = std::thread::spawn(move || run(&pipe_owned, state));
     for _ in 0..100 {
-        if std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(pipe)
-            .is_ok()
-        {
+        if probe_pipe(pipe) {
             // 試しにつないだ接続は、すぐ閉じる(サーバーは、次の接続を待つ)
             return handle;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    panic!("サーバーが、パイプを作りませんでした");
+    panic!("サーバーが、パイプ/ソケットを作りませんでした");
 }
 
 #[test]
@@ -103,18 +122,26 @@ fn full_conversation_over_a_real_named_pipe() {
     assert!(ControlClient::connect_to(&pipe).is_err());
 }
 
+#[cfg(windows)]
+type RawStream = std::fs::File;
+
+#[cfg(unix)]
+type RawStream = std::os::unix::net::UnixStream;
+
 /// 応答を読まずに、`Hello` と `Shutdown` を送った接続。
-fn shutdown_without_reading(pipe: &str) -> std::fs::File {
+fn shutdown_without_reading(pipe: &str) -> RawStream {
     use kinamoci_ipc::framing::write_message;
     use kinamoci_ipc::protocol::{HelloParams, PROTOCOL_VERSION, Request};
     let mut client = loop {
-        // 直前の接続が、サーバー側で片づくまで、パイプが埋まっていることがある
-        match std::fs::OpenOptions::new()
+        #[cfg(windows)]
+        let opened = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
-            .open(pipe)
-        {
-            Ok(file) => break file,
+            .open(pipe);
+        #[cfg(unix)]
+        let opened = std::os::unix::net::UnixStream::connect(pipe);
+        match opened {
+            Ok(stream) => break stream,
             Err(_) => std::thread::sleep(Duration::from_millis(10)),
         }
     };
@@ -179,8 +206,15 @@ fn a_second_server_with_the_same_pipe_name_is_refused() {
 #[test]
 fn the_default_pipe_name_is_per_user_and_matches_the_documented_form() {
     let name = kinamoci_ipc::pipe::control_pipe_path().unwrap();
-    assert!(name.starts_with(r"\\.\pipe\kinamoci-S-1-"), "{name}");
-    assert!(name.ends_with("-control"), "{name}");
+    #[cfg(windows)]
+    {
+        assert!(name.starts_with(r"\\.\pipe\kinamoci-S-1-"), "{name}");
+        assert!(name.ends_with("-control"), "{name}");
+    }
+    #[cfg(unix)]
+    {
+        assert!(name.ends_with("/control.sock"), "{name}");
+    }
 }
 
 // ---- IME 用パイプ ---------------------------------------------------------
@@ -191,7 +225,17 @@ use kinamoci_ipc::protocol::DictionaryInfo;
 use kinamoci_server::pipe::run_ime;
 
 fn unique_ime_pipe(name: &str) -> String {
-    format!(r"\\.\pipe\kinamoci-test-{}-{name}-ime", std::process::id())
+    #[cfg(windows)]
+    {
+        format!(r"\\.\pipe\kinamoci-test-{}-{name}-ime", std::process::id())
+    }
+    #[cfg(unix)]
+    {
+        let dir =
+            std::env::temp_dir().join(format!("kinamoci-test-{}-{name}-ime", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("ime.sock").to_string_lossy().into_owned()
+    }
 }
 
 /// パイプのサーバーを動かしているスレッド。
@@ -203,17 +247,12 @@ fn start_both(control: &str, ime: &str, state: &Arc<ServerState>) -> (PipeThread
     let (ime_owned, ime_state) = (ime.to_string(), Arc::clone(state));
     let ime_thread = std::thread::spawn(move || run_ime(&ime_owned, ime_state));
     for _ in 0..100 {
-        if std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(ime)
-            .is_ok()
-        {
+        if probe_pipe(ime) {
             return (control_thread, ime_thread);
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    panic!("IME 用パイプが、作られませんでした");
+    panic!("IME 用パイプ/ソケットが、作られませんでした");
 }
 
 fn type_text(
@@ -293,6 +332,7 @@ fn ime_pipe_conversation_with_the_engine_over_a_real_named_pipe() {
 }
 
 /// パイプの、アクセス権と整合性レベルを、SDDL の文字列で読む。
+#[cfg(windows)]
 fn sddl_of(path: &str) -> String {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::{HANDLE, HLOCAL, LocalFree};
@@ -362,6 +402,7 @@ fn sddl_of(path: &str) -> String {
     sddl
 }
 
+#[cfg(windows)]
 #[test]
 fn ime_pipe_allows_app_containers_and_has_a_low_integrity_label_but_the_control_pipe_does_not() {
     let (control, ime) = (unique_pipe("acl"), unique_ime_pipe("acl"));
@@ -382,6 +423,27 @@ fn ime_pipe_allows_app_containers_and_has_a_low_integrity_label_but_the_control_
         "{control_sddl}"
     );
     assert!(!control_sddl.contains("ML;;NW"), "{control_sddl}");
+
+    let mut ctl = ControlClient::connect_to(&control).unwrap();
+    ctl.hello("t", "0").unwrap();
+    ctl.shutdown().unwrap();
+    assert!(control_thread.join().unwrap().is_ok());
+    assert!(ime_thread.join().unwrap().is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_sockets_are_restricted_to_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (control, ime) = (unique_pipe("perm"), unique_ime_pipe("perm"));
+    let state = Arc::new(ServerState::new("0.1.0", None));
+    let (control_thread, ime_thread) = start_both(&control, &ime, &state);
+
+    let control_mode = std::fs::metadata(&control).unwrap().permissions().mode() & 0o777;
+    let ime_mode = std::fs::metadata(&ime).unwrap().permissions().mode() & 0o777;
+    assert_eq!(control_mode, 0o600, "control socket mode: {control_mode:o}");
+    assert_eq!(ime_mode, 0o600, "ime socket mode: {ime_mode:o}");
 
     let mut ctl = ControlClient::connect_to(&control).unwrap();
     ctl.hello("t", "0").unwrap();

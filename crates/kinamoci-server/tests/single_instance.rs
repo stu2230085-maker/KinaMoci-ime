@@ -1,12 +1,11 @@
-//! 本物のサーバー(`kinamoci-server.exe`)と `kinamoci-ctl.exe` を、プロセスとして動かす通しの確認(Windows のみ)。
+//! 本物のサーバー(`kinamoci-server`)と `kinamoci-ctl` を、プロセスとして動かす通しの確認。
 //!
 //! - 同時に何個も起動しても、1 つだけが残る(2 つが、管理用と IME 用のパイプを分け合って、両方とも終了する、ということが起きない)
 //! - `kinamoci-ctl status` / `stop` の出力と終了コード
 //!
-//! パイプの名前と、ログ・設定の置き場所は、テストごとに別(本物のサーバーや、この PC の設定・ログには、触らない)。
-//! 子プロセスの `LOCALAPPDATA` と `APPDATA` を、一時のフォルダにする。
+//! パイプ/ソケットの名前と、ログ・設定の置き場所は、テストごとに別(本物のサーバーや、この PC の設定・ログには、触らない)。
 
-#![cfg(windows)]
+#![cfg(any(windows, unix))]
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -24,11 +23,23 @@ impl Env {
         let root = std::env::temp_dir().join(format!("kinamoci-single-{id}-{name}"));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("data")).unwrap();
-        Env {
-            root,
-            control: format!(r"\\.\pipe\kinamoci-test-{id}-{name}-control"),
-            ime: format!(r"\\.\pipe\kinamoci-test-{id}-{name}-ime"),
-        }
+        #[cfg(windows)]
+        let (control, ime) = (
+            format!(r"\\.\pipe\kinamoci-test-{id}-{name}-control"),
+            format!(r"\\.\pipe\kinamoci-test-{id}-{name}-ime"),
+        );
+        #[cfg(unix)]
+        let (control, ime) = (
+            root.join("run")
+                .join("control.sock")
+                .to_string_lossy()
+                .into_owned(),
+            root.join("run")
+                .join("ime.sock")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        Env { root, control, ime }
     }
 
     fn server(&self) -> Child {
@@ -43,6 +54,9 @@ impl Env {
             .arg(self.root.join("settings.json"))
             .env("LOCALAPPDATA", &self.root)
             .env("APPDATA", &self.root)
+            .env("XDG_CONFIG_HOME", &self.root)
+            .env("XDG_DATA_HOME", &self.root)
+            .env("XDG_STATE_HOME", &self.root)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -231,31 +245,39 @@ fn ctl_status_output_has_no_user_data() {
 
 #[test]
 fn stop_gives_up_when_the_server_does_not_answer() {
-    // パイプはあるが、何も答えない(固まったサーバーの代わり)。stop は、時間切れで失敗を返す
-    use std::os::windows::io::FromRawHandle;
-    use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
-    use windows::Win32::System::Pipes::{
-        CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT,
-    };
-    use windows::core::PCWSTR;
-
+    // パイプ/ソケットはあるが、何も答えない(固まったサーバーの代わり)。stop は、時間切れで失敗を返す
     let env = Env::new("stuck");
-    let wide: Vec<u16> = env.control.encode_utf16().chain(Some(0)).collect();
-    // SAFETY: `wide` は 0 で終わる文字列。属性は、既定
-    let handle = unsafe {
-        CreateNamedPipeW(
-            PCWSTR(wide.as_ptr()),
-            PIPE_ACCESS_DUPLEX,
-            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-            4,
-            4096,
-            4096,
-            0,
-            None,
-        )
+    #[cfg(windows)]
+    let _guard = {
+        use std::os::windows::io::FromRawHandle;
+        use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+        use windows::Win32::System::Pipes::{
+            CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT,
+        };
+        use windows::core::PCWSTR;
+
+        let wide: Vec<u16> = env.control.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: `wide` は 0 で終わる文字列。属性は、既定
+        let handle = unsafe {
+            CreateNamedPipeW(
+                PCWSTR(wide.as_ptr()),
+                PIPE_ACCESS_DUPLEX,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                4,
+                4096,
+                4096,
+                0,
+                None,
+            )
+        };
+        // SAFETY: いま作った、有効なハンドル。`File` が、持ち主になる(閉じるのも)
+        unsafe { std::fs::File::from_raw_handle(handle.0) }
     };
-    // SAFETY: いま作った、有効なハンドル。`File` が、持ち主になる(閉じるのも)
-    let _pipe = unsafe { std::fs::File::from_raw_handle(handle.0) };
+    #[cfg(unix)]
+    let _guard = {
+        kinamoci_ipc::pipe::ensure_private_dir(&env.root.join("run")).unwrap();
+        std::os::unix::net::UnixListener::bind(&env.control).unwrap()
+    };
 
     let started = Instant::now();
     let output = env.ctl(&["stop", "--wait-ms", "500"]);
@@ -265,4 +287,134 @@ fn stop_gives_up_when_the_server_does_not_answer() {
     // 固まっていても、ずっとは待たない
     assert!(started.elapsed() < Duration::from_secs(15));
     let _ = Path::new(&env.root);
+}
+
+#[cfg(unix)]
+#[test]
+fn sigterm_stops_server_cleanly_and_saves_learning() {
+    use kinamoci_dict::{ConnectionBuilder, DictionaryBuilder, Entry};
+    use kinamoci_ipc::ime::{ImeClient, Key, Modifiers};
+
+    let env = Env::new("sigterm");
+    let conn_bytes =
+        ConnectionBuilder::from_text(include_str!("../../../data/testdict/mini-connection.tsv"))
+            .unwrap()
+            .build()
+            .unwrap();
+    let conn = kinamoci_dict::Connection::from_bytes(conn_bytes.clone()).unwrap();
+    let mut dict = DictionaryBuilder::new(conn.pos_system_id());
+    for line in include_str!("../../../data/testdict/mini.tsv").lines() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let f: Vec<&str> = line.split('\t').collect();
+        dict.add(
+            f[0],
+            Entry::new(
+                f[4],
+                f[1].parse().unwrap(),
+                f[2].parse().unwrap(),
+                f[3].parse().unwrap(),
+            ),
+        )
+        .unwrap();
+    }
+    std::fs::write(env.root.join("data/mozc.kmcon"), conn_bytes).unwrap();
+    std::fs::write(env.root.join("data/base-mozc.kmdic"), dict.build().unwrap()).unwrap();
+
+    let learning_path = env.root.join("learning.tsv");
+    let mut server = Command::new(env!("CARGO_BIN_EXE_kinamoci-server"))
+        .arg("--pipe")
+        .arg(&env.control)
+        .arg("--ime-pipe")
+        .arg(&env.ime)
+        .arg("--data-dir")
+        .arg(env.root.join("data"))
+        .arg("--settings")
+        .arg(env.root.join("settings.json"))
+        .arg("--learning")
+        .arg(&learning_path)
+        .env("XDG_CONFIG_HOME", &env.root)
+        .env("XDG_DATA_HOME", &env.root)
+        .env("XDG_STATE_HOME", &env.root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("kinamoci-server を起動できません");
+
+    assert!(wait_until(Duration::from_secs(20), || {
+        let out = env.ctl(&["status"]);
+        out.status.code() == Some(0) && Env::text(&out).contains("engine=running")
+    }));
+
+    let mut ime = ImeClient::connect_to(&env.ime, Duration::from_secs(2)).unwrap();
+    ime.hello("sigterm-test", "0", None).unwrap();
+    let session = ime.create_session().unwrap();
+    for ch in "kyouha".chars() {
+        ime.send_key(session, Key::Char { ch }, Modifiers::default())
+            .unwrap();
+    }
+    ime.send_key(session, Key::Space, Modifiers::default())
+        .unwrap();
+    ime.send_key(session, Key::Enter, Modifiers::default())
+        .unwrap();
+    drop(ime);
+
+    // SAFETY: テスト自身が起動した子プロセスに SIGTERM を送る
+    let rc = unsafe { libc::kill(server.id() as libc::pid_t, libc::SIGTERM) };
+    assert_eq!(rc, 0);
+
+    assert!(
+        wait_until(Duration::from_secs(5), || matches!(
+            server.try_wait(),
+            Ok(Some(_))
+        )),
+        "SIGTERM でサーバーが終了しません"
+    );
+    let status = server.wait().unwrap();
+    assert_eq!(status.code(), Some(0));
+    assert!(!Path::new(&env.control).exists());
+    assert!(!Path::new(&env.ime).exists());
+    let saved = std::fs::read_to_string(&learning_path).expect("学習ファイルが保存されるはず");
+    assert!(saved.contains("今日は"), "{saved}");
+}
+
+#[cfg(unix)]
+#[test]
+fn ime_pipe_failure_causes_nonzero_exit_code() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let env = Env::new("ime-fail");
+    let bad_dir = env.root.join("bad-ime");
+    std::fs::create_dir_all(&bad_dir).unwrap();
+    std::fs::set_permissions(&bad_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut server = Command::new(env!("CARGO_BIN_EXE_kinamoci-server"))
+        .arg("--pipe")
+        .arg(&env.control)
+        .arg("--ime-pipe")
+        .arg(bad_dir.join("ime.sock"))
+        .arg("--data-dir")
+        .arg(env.root.join("data"))
+        .arg("--settings")
+        .arg(env.root.join("settings.json"))
+        .env("XDG_CONFIG_HOME", &env.root)
+        .env("XDG_DATA_HOME", &env.root)
+        .env("XDG_STATE_HOME", &env.root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("kinamoci-server を起動できません");
+
+    assert!(
+        wait_until(Duration::from_secs(10), || matches!(
+            server.try_wait(),
+            Ok(Some(_))
+        )),
+        "run_ime の失敗後にサーバーが終了しません"
+    );
+    let status = server.wait().unwrap();
+    assert_ne!(status.code(), Some(0));
 }

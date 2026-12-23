@@ -14,13 +14,173 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
+fn default_data_dir() -> std::path::PathBuf {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+        .unwrap_or_default();
+    #[cfg(windows)]
+    let candidates = [exe_dir.join("..").join("data"), exe_dir.join("data")];
+    #[cfg(unix)]
+    let candidates = {
+        let mut dirs = vec![
+            exe_dir.join("..").join("data"),
+            exe_dir.join("data"),
+            exe_dir
+                .join("..")
+                .join("share")
+                .join("kinamoci")
+                .join("data"),
+        ];
+        if let Some(user_data) = kinamoci_ipc::settings::data_dir() {
+            dirs.push(user_data.join("data"));
+        }
+        dirs.push(std::path::PathBuf::from("/usr/local/share/kinamoci/data"));
+        dirs.push(std::path::PathBuf::from("/usr/share/kinamoci/data"));
+        dirs
+    };
+    for dir in &candidates {
+        if dir.is_dir() {
+            return dir.clone();
+        }
+    }
+    exe_dir.join("data")
+}
+
+#[cfg(unix)]
+mod unix_signal {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    use kinamoci_server::log;
+    use kinamoci_server::pipe::wake_pipes;
+    use kinamoci_server::state::ServerState;
+
+    static WAKE_WRITE_FD: AtomicI32 = AtomicI32::new(-1);
+
+    #[cfg(target_os = "linux")]
+    fn errno_ptr() -> *mut libc::c_int {
+        // SAFETY: __errno_location は現在のスレッドの errno へのポインタを返す
+        unsafe { libc::__errno_location() }
+    }
+
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))]
+    fn errno_ptr() -> *mut libc::c_int {
+        // SAFETY: __error は現在のスレッドの errno へのポインタを返す
+        unsafe { libc::__error() }
+    }
+
+    extern "C" fn on_signal(_sig: libc::c_int) {
+        let ptr = errno_ptr();
+        // SAFETY: ptr は現在スレッドの有効な errno アドレス
+        let saved_errno = unsafe { *ptr };
+        let fd = WAKE_WRITE_FD.load(Ordering::Acquire);
+        if fd >= 0 {
+            let byte = 1u8;
+            // SAFETY: write は async-signal-safe であり、fd は非ブロッキングのパイプ書き込み端
+            let _ = unsafe { libc::write(fd, (&raw const byte).cast(), 1) };
+        }
+        // SAFETY: シグナルハンドラ終了前に errno を元の値へ戻す
+        unsafe { *ptr = saved_errno };
+    }
+
+    pub fn install(state: Arc<ServerState>) {
+        let mut fds = [-1i32; 2];
+        // SAFETY: 2 要素の有効な配列ポインタを渡してパイプを作成する
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            log!("failed to create signal pipe");
+            return;
+        }
+        let close_both = |fds: [i32; 2]| {
+            // SAFETY: pipe が返した有効な fd を閉じる
+            unsafe {
+                libc::close(fds[0]);
+                libc::close(fds[1]);
+            }
+        };
+        for fd in fds {
+            // SAFETY: pipe が返した有効な fd に対して FD_CLOEXEC を設定する
+            let ok = unsafe {
+                let flags = libc::fcntl(fd, libc::F_GETFD);
+                flags >= 0 && libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) == 0
+            };
+            if !ok {
+                log!("failed to set FD_CLOEXEC on signal pipe");
+                close_both(fds);
+                return;
+            }
+        }
+        // SAFETY: fds[1] は有効なパイプ書き込み端であり、非ブロッキングにする
+        let nonblock_ok = unsafe {
+            let flags = libc::fcntl(fds[1], libc::F_GETFL);
+            flags >= 0 && libc::fcntl(fds[1], libc::F_SETFL, flags | libc::O_NONBLOCK) == 0
+        };
+        if !nonblock_ok {
+            log!("failed to set O_NONBLOCK on signal pipe");
+            close_both(fds);
+            return;
+        }
+        WAKE_WRITE_FD.store(fds[1], Ordering::Release);
+
+        // SAFETY: sigaction 構造体をゼロ初期化して async-signal-safe なハンドラを登録する
+        let registered = unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = on_signal as *const () as usize;
+            action.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&raw mut action.sa_mask);
+            libc::sigaction(libc::SIGTERM, &raw const action, std::ptr::null_mut()) == 0
+                && libc::sigaction(libc::SIGINT, &raw const action, std::ptr::null_mut()) == 0
+        };
+        if !registered {
+            log!("failed to register signal handlers");
+            WAKE_WRITE_FD.store(-1, Ordering::Release);
+            close_both(fds);
+            return;
+        }
+
+        let read_fd = fds[0];
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 16];
+            loop {
+                // SAFETY: read_fd はこのスレッドが所有する有効なパイプ読み取り端
+                let n = unsafe { libc::read(read_fd, buf.as_mut_ptr().cast(), buf.len()) };
+                if n > 0 {
+                    log!("received termination signal; shutting down");
+                    state.request_shutdown();
+                    wake_pipes(&state.pipe_paths());
+                    break;
+                }
+                if n == 0 {
+                    break;
+                }
+                if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                    break;
+                }
+            }
+            WAKE_WRITE_FD.store(-1, Ordering::Release);
+            // SAFETY: read_fd はこのスレッドだけが所有している
+            unsafe {
+                libc::close(read_fd);
+            }
+        });
+    }
+}
+
+#[cfg(any(windows, unix))]
 fn main() {
     use std::sync::Arc;
     use std::time::Duration;
 
     use kinamoci_server::log;
-    use kinamoci_server::pipe::{PipeError, run, run_ime};
+    use kinamoci_server::pipe::{PipeError, run, run_ime, wake_pipes};
     use kinamoci_server::single::{self, Acquire};
     use kinamoci_server::state::ServerState;
 
@@ -68,8 +228,8 @@ fn main() {
             }
         },
     };
-    // ユーザーごとに 1 つだけ: **辞書もパイプも触る前に**、名前付きミューテックスで絞る。
-    // 2 つが同時に起動したとき、片方が管理用パイプを、もう片方が IME 用パイプを取って、両方とも終了するのを防ぐ。
+    // ユーザーごとに 1 つだけ: **辞書もパイプも触る前に**、排他ロックで絞る。
+    // 2 つが同時に起動したとき、片方が管理用を、もう片方が IME 用を取って、両方とも終了するのを防ぐ。
     // 取れなかった側は、何もせずに終了する。この値は、終了するまで持っておく(`_single`)
     let _single = match single::acquire(&single::mutex_name_for(&pipe_path)) {
         Ok(Acquire::Acquired(guard)) => Some(guard),
@@ -79,26 +239,14 @@ fn main() {
             return;
         }
         Err(e) => {
-            // ミューテックスを作れなくても、止まらない(パイプの「最初のインスタンス」が、2 つ目を断る)
-            log!("cannot create the single-instance mutex: {e}; continuing without it");
+            // ロックを作れなくても、止まらない(待ち受け側が 2 つ目を断る)
+            log!("cannot create the single-instance lock: {e}; continuing without it");
             None
         }
     };
-    // 辞書の場所: --data-dir、なければ、実行ファイルの隣の ..\data、なければ data
     let data_dir = value_of("--data-dir")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            let exe_dir = std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
-                .unwrap_or_default();
-            let shared = exe_dir.join("..").join("data");
-            if shared.is_dir() {
-                shared
-            } else {
-                exe_dir.join("data")
-            }
-        });
+        .unwrap_or_else(default_data_dir);
     log!(
         "starting: version={version} pid={} pipe={pipe_path} ime-pipe={ime_pipe_path} settings={settings_path:?} data={}",
         std::process::id(),
@@ -106,6 +254,8 @@ fn main() {
     );
 
     let state = Arc::new(ServerState::new(version, settings_path));
+    #[cfg(unix)]
+    unix_signal::install(Arc::clone(&state));
     state.start_engine_loading(data_dir);
     if let Some(path) = value_of("--user-dictionary")
         .map(std::path::PathBuf::from)
@@ -141,29 +291,45 @@ fn main() {
         }
     });
 
-    // IME 用パイプは、別のスレッドで待ち受ける。止まったら(失敗したら)、サーバー全体を止める
-    let ime_state = Arc::clone(&state);
-    std::thread::spawn(move || {
-        if let Err(e) = run_ime(&ime_pipe_path, Arc::clone(&ime_state)) {
-            log!("IME pipe server failed: {e}");
-            ime_state.request_shutdown();
-            // 管理用パイプの待ち受けを起こして、終了させる
-            for path in ime_state.pipe_paths() {
-                let _ = std::fs::OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .open(&path);
-            }
+    struct ShutdownOnDrop(Arc<ServerState>);
+    impl Drop for ShutdownOnDrop {
+        fn drop(&mut self) {
+            self.0.request_shutdown();
+            wake_pipes(&self.0.pipe_paths());
         }
+    }
+
+    let ime_state = Arc::clone(&state);
+    let ime_handle = std::thread::spawn(move || {
+        let _wake = ShutdownOnDrop(Arc::clone(&ime_state));
+        let res = run_ime(&ime_pipe_path, Arc::clone(&ime_state));
+        if let Err(ref e) = res {
+            log!("IME pipe server failed: {e}");
+        }
+        res
     });
 
     let result = run(&pipe_path, Arc::clone(&state));
-    // 止まるときに、まだ書いていない学習を書く
+    state.request_shutdown();
+    wake_pipes(&state.pipe_paths());
+    let ime_result = ime_handle.join();
+
     if state.save_learning() {
         log!("learning saved at shutdown");
     }
     match result {
-        Ok(()) => log!("stopped"),
+        Ok(()) => match ime_result {
+            Ok(Ok(())) => log!("stopped"),
+            Ok(Err(e)) => {
+                eprintln!("失敗しました: {e}");
+                std::process::exit(1);
+            }
+            Err(_) => {
+                log!("IME pipe thread panicked");
+                eprintln!("IME パイプのスレッドが異常終了しました");
+                std::process::exit(1);
+            }
+        },
         Err(PipeError::AlreadyRunning) => {
             log!("another server is already running; exiting");
             eprintln!("サーバーは、すでに動いています");
@@ -176,8 +342,8 @@ fn main() {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 fn main() {
-    eprintln!("kinamoci-server は、Windows でだけ動きます");
+    eprintln!("kinamoci-server は、この OS にまだ対応していません");
     std::process::exit(1);
 }

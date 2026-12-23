@@ -1,25 +1,27 @@
-//! 返事をしないサーバーに対して、クライアントが、固まらずに時間切れで戻ることを、本物の名前付きパイプで確かめる(Windows のみ)。
+//! 返事をしないサーバーに対して、クライアントが、固まらずに時間切れで戻ることを、本物のパイプ/ソケットで確かめる。
 
-#![cfg(windows)]
+#![cfg(any(windows, unix))]
 
-use std::fs::File;
 use std::io::Read;
-use std::os::windows::io::{FromRawHandle, RawHandle};
 use std::time::{Duration, Instant};
 
 use kinamoci_ipc::client::{ClientError, ControlClient};
-use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
-use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT,
-};
-use windows::core::PCWSTR;
 
-/// 要求を 1 つ読んだあと、`hold` の間、何も返さずに黙っているサーバー。パイプが作られたら、`ready` に知らせる。
+/// 要求を 1 つ読んだあと、`hold` の間、何も返さずに黙っているサーバー。準備ができたら、`ready` に知らせる。
+#[cfg(windows)]
 fn silent_server(
     path: String,
     hold: Duration,
     ready: std::sync::mpsc::Sender<()>,
 ) -> std::thread::JoinHandle<()> {
+    use std::fs::File;
+    use std::os::windows::io::{FromRawHandle, RawHandle};
+    use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+    use windows::Win32::System::Pipes::{
+        ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT,
+    };
+    use windows::core::PCWSTR;
+
     std::thread::spawn(move || {
         let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
         // SAFETY: `wide` は 0 で終わる文字列。そのほかは、値の引数だけ
@@ -46,9 +48,47 @@ fn silent_server(
     })
 }
 
+#[cfg(unix)]
+fn silent_server(
+    path: String,
+    hold: Duration,
+    ready: std::sync::mpsc::Sender<()>,
+) -> std::thread::JoinHandle<()> {
+    use std::os::unix::net::UnixListener;
+
+    std::thread::spawn(move || {
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        ready.send(()).unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 4096];
+        let _ = stream.read(&mut buffer); // 要求を読んで、そのあとは、黙る
+        std::thread::sleep(hold);
+        drop(listener);
+        let _ = std::fs::remove_file(&path);
+    })
+}
+
+fn test_pipe_path() -> String {
+    #[cfg(windows)]
+    {
+        format!(r"\\.\pipe\kinamoci-ipc-test-{}-silent", std::process::id())
+    }
+    #[cfg(unix)]
+    {
+        std::env::temp_dir()
+            .join(format!(
+                "kinamoci-ipc-test-{}-silent.sock",
+                std::process::id()
+            ))
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
 #[test]
 fn a_silent_server_causes_a_timeout_instead_of_a_hang() {
-    let path = format!(r"\\.\pipe\kinamoci-ipc-test-{}-silent", std::process::id());
+    let path = test_pipe_path();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let server = silent_server(path.clone(), Duration::from_millis(2500), ready_tx);
     ready_rx.recv().unwrap();
@@ -81,7 +121,16 @@ fn a_silent_server_causes_a_timeout_instead_of_a_hang() {
 
 #[test]
 fn connecting_to_a_missing_pipe_fails_fast_with_not_found() {
+    #[cfg(windows)]
     let path = format!(r"\\.\pipe\kinamoci-ipc-test-{}-missing", std::process::id());
+    #[cfg(unix)]
+    let path = std::env::temp_dir()
+        .join(format!(
+            "kinamoci-ipc-test-{}-missing.sock",
+            std::process::id()
+        ))
+        .to_string_lossy()
+        .into_owned();
     let started = Instant::now();
     let error = ControlClient::connect_to(&path)
         .err()
