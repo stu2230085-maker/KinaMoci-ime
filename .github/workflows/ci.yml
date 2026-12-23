@@ -30,6 +30,7 @@ jobs:
       scripts: ${{ steps.filter.outputs.scripts }}
       installer: ${{ steps.filter.outputs.installer }}
       deps: ${{ steps.filter.outputs.deps }}
+      fcitx5: ${{ steps.filter.outputs.fcitx5 }}
       advisories: ${{ steps.filter.outputs.advisories }}
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +48,7 @@ jobs:
             schedule)
               flags=advisories=true ;;
             *)
-              flags="$(printf '%s=true\n' rust scripts installer deps advisories)" ;;
+              flags="$(printf '%s=true\n' rust scripts installer deps fcitx5 advisories)" ;;
           esac
           echo "$flags" | tee -a "$GITHUB_OUTPUT"
 
@@ -197,9 +198,25 @@ jobs:
         with:
           command: check advisories
 
+  fcitx5:
+    needs: changes
+    if: needs.changes.outputs.fcitx5 == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ビルドに必要なパッケージを入れる
+        run: >
+          sudo apt-get update && sudo apt-get install -y
+          cmake g++ pkg-config libfcitx5core-dev fcitx5-modules-dev nlohmann-json3-dev
+      - name: ビルドしてテストする
+        run: |
+          cmake -S frontends/fcitx5 -B build-fcitx5 -DCMAKE_BUILD_TYPE=Release -DKINAMOCI_BUILD_TESTS=ON
+          cmake --build build-fcitx5 -j"$(nproc)"
+          ctest --test-dir build-fcitx5 --output-on-failure
+
   ci-ok:
     # マージの必須条件。飛ばしたジョブは成功と扱い、失敗か中止があれば失敗する
-    needs: [changes, fmt, clippy, test, msrv, scripts, installer, deps]
+    needs: [changes, fmt, clippy, test, msrv, scripts, installer, deps, fcitx5]
     if: always()
     runs-on: ubuntu-latest
     steps:

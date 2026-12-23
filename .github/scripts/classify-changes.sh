@@ -3,9 +3,9 @@
 # 分類できないファイルがあれば、全部動かす。条件を変えたら、test-classify-changes.sh も直す。
 set -euo pipefail
 
-rust=false scripts=false installer=false deps=false codeql_rust=false
+rust=false scripts=false installer=false deps=false fcitx5=false codeql_rust=false
 
-all() { rust=true scripts=true installer=true deps=true; }
+all() { rust=true scripts=true installer=true deps=true fcitx5=true; }
 
 while IFS= read -r f || [ -n "$f" ]; do
   [ -n "$f" ] || continue
@@ -22,6 +22,7 @@ while IFS= read -r f || [ -n "$f" ]; do
     .github/*) ;;
     experiments/*) ;; # ワークスペースの外で、CI は扱わない
     web/*) ;;         # 公式サイト。web.yml が扱う
+    frontends/fcitx5/*) fcitx5=true ;;
     Cargo.toml | */Cargo.toml | Cargo.lock) rust=true deps=true ;;
     deny.toml | about.toml) deps=true ;;
     packaging/check-version-info.ps1) rust=true scripts=true installer=true ;; # test (windows) も使う
@@ -36,4 +37,4 @@ while IFS= read -r f || [ -n "$f" ]; do
   esac
 done
 
-printf '%s\n' "rust=$rust" "scripts=$scripts" "installer=$installer" "deps=$deps" "codeql_rust=$codeql_rust"
+printf '%s\n' "rust=$rust" "scripts=$scripts" "installer=$installer" "deps=$deps" "fcitx5=$fcitx5" "codeql_rust=$codeql_rust"
