@@ -15,7 +15,7 @@ kinamoci-dict.workspace = true
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-toml = "0.9"
+toml = "1.0"
 
 # sources.toml のライセンスの書き方(SPDX)を、テストで確かめるために使う
 [dev-dependencies]
