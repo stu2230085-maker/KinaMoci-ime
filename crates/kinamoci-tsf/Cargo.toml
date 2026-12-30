@@ -17,7 +17,7 @@ kinamoci-ipc.workspace = true
 
 # Windows の API。Windows 以外では使わないので、ここだけで宣言する(Linux の CI でもビルドが通る)
 [target.'cfg(windows)'.dependencies.windows]
-version = "0.62"
+version = "0.101"
 features = [
     "Win32_Foundation",
     "Win32_Globalization",
@@ -38,7 +38,7 @@ features = [
 
 # `#[implement]` マクロが、生成するコードの中で `windows_core` を名前で参照するので、直接の依存にする
 [target.'cfg(windows)'.dependencies]
-windows-core = "0.62"
+windows-core = "0.101"
 
 [build-dependencies]
 # 版の情報(プロパティの「詳細」)を埋め込む。Windows 向けのビルドでだけ使う(build.rs)
