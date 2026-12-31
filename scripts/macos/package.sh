@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# macOS 向けのユニバーサルバイナリ版 KinaMoci.app・.dmg・.zip を dist/ に作成するスクリプト。
-#
-# 使い方:
-#   scripts/macos/package.sh [--version VER] [--data-dir DIR] [--skip-rust-build] [--arch universal|x86_64|arm64]
-#
-# プライバシー保護のため、ビルド時のローカルパスは --remap-path-prefix / -file-prefix-map で伏せ、
-# 署名も個人の Apple ID 証明書を使わず ad-hoc 署名 (`codesign --sign -`) のみを行う。
-
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -48,7 +40,6 @@ DIST_DIR="${REPO_ROOT}/dist"
 rm -rf "${STAGE_ROOT}"
 mkdir -p "${STAGE_ROOT}" "${DIST_DIR}"
 
-# ローカルのホームパス・リポジトリパスがバイナリに残らないようリマップする
 RUST_REMAP_FLAGS="--remap-path-prefix=${REPO_ROOT}=/src --remap-path-prefix=${HOME}=/home -C strip=symbols"
 
 build_rust_target() {
@@ -82,7 +73,6 @@ mkdir -p \
     "${APP_BUNDLE}/Contents/Resources/data" \
     "${APP_BUNDLE}/Contents/Resources/licenses"
 
-# Rust バイナリを配置 (universal の場合は lipo で結合)
 install_rust_bin() {
     local name="$1"
     local dst="${APP_BUNDLE}/Contents/MacOS/${name}"
@@ -107,7 +97,6 @@ install_rust_bin() {
 install_rust_bin "kinamoci-server"
 install_rust_bin "kinamoci-ctl"
 
-# Swift InputMethodKit フロントエンドをビルド
 SWIFT_SOURCES=("${REPO_ROOT}"/frontends/macos/Sources/*.swift)
 build_swift_arch() {
     local swift_arch="$1"
@@ -144,12 +133,10 @@ case "${ARCH_MODE}" in
 esac
 chmod 0755 "${APP_BUNDLE}/Contents/MacOS/KinaMoci"
 
-# Info.plist を生成
 sed "s|@VERSION@|${VERSION}|g" \
     "${REPO_ROOT}/frontends/macos/Info.plist.in" \
     > "${APP_BUNDLE}/Contents/Info.plist"
 
-# アプリアイコン (.icns) とメニューバーアイコンを生成
 ICONSET_DIR="${STAGE_ROOT}/KinaMoci.iconset"
 mkdir -p "${ICONSET_DIR}"
 ICONS_SRC="${REPO_ROOT}/assets/brand/icons"
@@ -165,7 +152,6 @@ cp "${ICONS_SRC}/kinamoci-512.png" "${ICONSET_DIR}/icon_512x512.png"
 iconutil -c icns "${ICONSET_DIR}" -o "${APP_BUNDLE}/Contents/Resources/KinaMoci.icns"
 cp "${ICONS_SRC}/kinamoci-32.png" "${APP_BUNDLE}/Contents/Resources/KinaMociMenu.png"
 
-# 辞書データを同梱 (存在する場合)
 if [[ -f "${DATA_DIR}/base-mozc.kmdic" && -f "${DATA_DIR}/mozc.kmcon" ]]; then
     echo "==> Bundling Mozc dictionary from ${DATA_DIR}"
     cp "${DATA_DIR}/base-mozc.kmdic" "${APP_BUNDLE}/Contents/Resources/data/"
@@ -177,7 +163,6 @@ else
     echo "警告: ${DATA_DIR} に base-mozc.kmdic / mozc.kmcon が見つかりません(辞書なしでパッケージします)" >&2
 fi
 
-# ライセンス文書を同梱
 cp "${REPO_ROOT}/LICENSE-MIT" "${APP_BUNDLE}/Contents/Resources/licenses/"
 cp "${REPO_ROOT}/LICENSE-APACHE" "${APP_BUNDLE}/Contents/Resources/licenses/"
 cp "${REPO_ROOT}/THIRD-PARTY-NOTICES.md" "${APP_BUNDLE}/Contents/Resources/licenses/"
@@ -189,7 +174,6 @@ if [[ -f "${REPO_ROOT}/work/sources/mozc/src/data/dictionary_oss/README.txt" ]];
         "${APP_BUNDLE}/Contents/Resources/licenses/mozc-dictionary-README.txt"
 fi
 
-# 拡張属性を削除し、ad-hoc 署名する(個人証明書は使わない)
 xattr -cr "${APP_BUNDLE}" 2>/dev/null || true
 codesign --force --deep --sign - --identifier com.kinamoci.inputmethod.KinaMoci "${APP_BUNDLE}"
 

@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-// KinaMoci macOS InputMethodKit controller.
-
 import AppKit
 import Carbon
 import InputMethodKit
@@ -68,17 +65,15 @@ final class KinamociInputController: IMKInputController {
         }
         let client = (sender as? IMKTextInput) ?? self.client()
 
-        // Pass Command shortcuts (⌘C, ⌘V, ⌘Q, etc.) straight through to the app.
         let flags = event.modifierFlags
         if flags.contains(.command) {
             return false
         }
 
-        // Handle JIS Kana (104) and Eisu (102) keys natively.
-        if event.keyCode == 104 { // JIS Kana -> Hiragana mode
+        if event.keyCode == 104 {
             return switchMode(to: .hiragana, client: client)
         }
-        if event.keyCode == 102 { // JIS Eisu -> Direct mode
+        if event.keyCode == 102 {
             return switchMode(to: .direct, client: client)
         }
 
@@ -86,7 +81,6 @@ final class KinamociInputController: IMKInputController {
             return false
         }
 
-        // Fast path in direct mode: avoid IPC round-trips unless toggling mode or Shift+Space.
         if mode == .direct && !hasPreedit && !translated.isToggle && !translated.isShiftSpace {
             return false
         }
@@ -355,57 +349,53 @@ final class KinamociInputController: IMKInputController {
             keypad: flags.contains(.numericPad)
         )
 
-        // When Control or Option is held and we have no preedit, pass through standard macOS shortcuts
-        // (except Ctrl+F7 / Ctrl+Delete when composing, or Shift+Space).
         if !hasPreedit && (mods.ctrl || mods.alt) {
             return nil
         }
 
         switch event.keyCode {
-        case 49: // Space
+        case 49:
             return TranslatedKey(
                 keyJson: ["kind": "space"],
                 modifiers: mods,
                 isToggle: false,
                 isShiftSpace: mods.shift && !mods.ctrl && !mods.alt
             )
-        case 36, 76: // Return, Keypad Enter
+        case 36, 76:
             return TranslatedKey(keyJson: ["kind": "enter"], modifiers: mods)
-        case 51: // Backspace (Delete)
+        case 51:
             return TranslatedKey(keyJson: ["kind": "backspace"], modifiers: mods)
-        case 117: // Forward Delete
+        case 117:
             return TranslatedKey(keyJson: ["kind": "delete"], modifiers: mods)
-        case 53: // Escape
+        case 53:
             return TranslatedKey(keyJson: ["kind": "escape"], modifiers: mods)
-        case 48: // Tab
+        case 48:
             return TranslatedKey(keyJson: ["kind": "tab"], modifiers: mods)
-        case 123: // Left
+        case 123:
             return TranslatedKey(keyJson: ["kind": "left"], modifiers: mods)
-        case 124: // Right
+        case 124:
             return TranslatedKey(keyJson: ["kind": "right"], modifiers: mods)
-        case 126: // Up
+        case 126:
             return TranslatedKey(keyJson: ["kind": "up"], modifiers: mods)
-        case 125: // Down
+        case 125:
             return TranslatedKey(keyJson: ["kind": "down"], modifiers: mods)
-        case 115: // Home
+        case 115:
             return TranslatedKey(keyJson: ["kind": "home"], modifiers: mods)
-        case 119: // End
+        case 119:
             return TranslatedKey(keyJson: ["kind": "end"], modifiers: mods)
-        case 116: // Page Up
+        case 116:
             return TranslatedKey(keyJson: ["kind": "page_up"], modifiers: mods)
-        case 121: // Page Down
+        case 121:
             return TranslatedKey(keyJson: ["kind": "page_down"], modifiers: mods)
-        case 98: // F7
+        case 98:
             return TranslatedKey(keyJson: ["kind": "f7"], modifiers: mods)
         default:
             break
         }
 
-        // Printable characters (use charactersIgnoringModifiers when Ctrl is held so Ctrl+letter doesn't produce control codes).
         let chars = mods.ctrl ? event.charactersIgnoringModifiers : event.characters
         if let chars = chars, chars.unicodeScalars.count == 1, let scalar = chars.unicodeScalars.first {
             if scalar.value >= 0x20 && scalar.value != 0x7F {
-                // Ignore private-use function key scalars (0xF700..0xF8FF)
                 if scalar.value < 0xF700 || scalar.value > 0xF8FF {
                     return TranslatedKey(
                         keyJson: ["kind": "char", "char": String(scalar)],

@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-// KinaMoci macOS InputMethodKit frontend: Native floating candidate window.
-
 import AppKit
 
 final class CandidatePanelController {
@@ -58,11 +55,9 @@ final class CandidatePanelController {
         var x = caretRect.minX
         var y = caretRect.minY - size.height - margin
 
-        // If the window would fall below the bottom of the screen, place it above the caret.
         if y < visible.minY + 4 {
             y = caretRect.maxY + margin
         }
-        // Clamp vertically inside visible frame.
         if y + size.height > visible.maxY - 4 {
             y = visible.maxY - size.height - 4
         }
@@ -70,7 +65,6 @@ final class CandidatePanelController {
             y = visible.minY + 4
         }
 
-        // Clamp horizontally inside visible frame.
         if x + size.width > visible.maxX - 4 {
             x = visible.maxX - size.width - 4
         }

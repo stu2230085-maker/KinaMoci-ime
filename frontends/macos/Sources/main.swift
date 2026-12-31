@@ -1,7 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-// KinaMoci macOS entry point: runs as InputMethodKit server when installed in Input Methods,
-// or shows the graphical Installer / Manager window when launched directly.
-
 import AppKit
 import InputMethodKit
 
@@ -35,7 +31,6 @@ private func isRunningAsInstalledInputMethod() -> Bool {
 let app = NSApplication.shared
 
 if isRunningAsInstalledInputMethod() {
-    // Start bundled kinamoci-server asynchronously so InputMethodKit registration never blocks.
     DispatchQueue.global(qos: .userInitiated).async {
         ServerLauncher.shared.ensureServerStarted(waitForSocket: false)
     }

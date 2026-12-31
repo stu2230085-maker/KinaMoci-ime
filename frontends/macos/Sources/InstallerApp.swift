@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-// KinaMoci macOS Installer & Manager UI (shown when KinaMoci.app is launched directly outside Input Methods).
-
 import AppKit
 import Carbon
 
@@ -127,7 +124,6 @@ final class InstallerWindowController: NSWindowController {
         do {
             try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
 
-            // Stop any running kinamoci-server and previous KinaMoci IME process before replacing.
             ServerLauncher.shared.stopServer()
             terminateExistingInputMethod()
 
@@ -136,7 +132,6 @@ final class InstallerWindowController: NSWindowController {
             }
             try fm.copyItem(at: sourceURL, to: destURL)
 
-            // Register and try enabling the input source via Carbon Text Input Sources API.
             TISRegisterInputSource(destURL as CFURL)
             let enabled = enableInputSource()
 

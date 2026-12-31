@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-// KinaMoci macOS InputMethodKit frontend: Unix domain socket client for kinamoci-server IME protocol.
-
 import Darwin
 import Foundation
 
@@ -62,7 +59,6 @@ struct KinamociOutput {
     var candidates: KinamociCandidates?
 }
 
-/// Converts a Unicode scalar (codepoint) offset in `text` to an `NSString` UTF-16 code unit offset.
 func codepointOffsetToUTF16(_ text: String, codepoints: Int) -> Int {
     if codepoints <= 0 {
         return 0
@@ -79,7 +75,6 @@ func codepointOffsetToUTF16(_ text: String, codepoints: Int) -> Int {
     return utf16Count
 }
 
-/// Returns the Unix domain socket path for `kinamoci-server`'s IME pipe.
 func defaultImeSocketPath() -> String {
     if let overridePath = ProcessInfo.processInfo.environment["KINAMOCI_IME_SOCKET"], !overridePath.isEmpty {
         return overridePath
@@ -90,7 +85,6 @@ func defaultImeSocketPath() -> String {
     return "/tmp/kinamoci-\(geteuid())/ime.sock"
 }
 
-/// Returns the bundled `kinamoci-server` binary path if present inside the `.app` bundle.
 func bundledServerPath() -> String? {
     let url = Bundle.main.bundleURL
         .appendingPathComponent("Contents/MacOS/kinamoci-server")
@@ -100,7 +94,6 @@ func bundledServerPath() -> String? {
     return nil
 }
 
-/// Returns the bundled `kinamoci-ctl` binary path if present inside the `.app` bundle.
 func bundledCtlPath() -> String? {
     let url = Bundle.main.bundleURL
         .appendingPathComponent("Contents/MacOS/kinamoci-ctl")
@@ -110,7 +103,6 @@ func bundledCtlPath() -> String? {
     return nil
 }
 
-/// Returns the bundled dictionary directory (`Contents/Resources/data`) if present.
 func bundledDataDir() -> String? {
     let url = Bundle.main.bundleURL
         .appendingPathComponent("Contents/Resources/data")
@@ -121,7 +113,6 @@ func bundledDataDir() -> String? {
     return nil
 }
 
-/// Launches the bundled `kinamoci-server` process if not already running.
 final class ServerLauncher {
     static let shared = ServerLauncher()
     private let lock = NSLock()
@@ -150,7 +141,7 @@ final class ServerLauncher {
                 if isSocketReachable(socketPath) {
                     return
                 }
-                usleep(50_000) // 50ms, up to 1s total
+                usleep(50_000)
             }
         }
     }
@@ -270,7 +261,6 @@ final class KinamociIpcClient {
             return false
         }
 
-        // Prevent SIGPIPE on broken socket writes on macOS.
         var noSigPipe: Int32 = 1
         Darwin.setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
 

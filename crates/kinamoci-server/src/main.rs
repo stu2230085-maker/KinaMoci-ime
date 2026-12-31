@@ -23,7 +23,6 @@ fn default_data_dir() -> std::path::PathBuf {
     let mut candidates = vec![exe_dir.join("..").join("data"), exe_dir.join("data")];
     #[cfg(target_os = "macos")]
     {
-        // .app バンドル内(Contents/MacOS/kinamoci-server -> Contents/Resources/data)
         candidates.insert(0, exe_dir.join("..").join("Resources").join("data"));
     }
     #[cfg(unix)]
