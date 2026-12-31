@@ -32,7 +32,7 @@ jobs:
       deps: ${{ steps.filter.outputs.deps }}
       advisories: ${{ steps.filter.outputs.advisories }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 2 # PR では、マージした結果と、その元(HEAD^1)を比べる
       - id: filter
@@ -56,7 +56,7 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -72,7 +72,7 @@ jobs:
         os: [linux, windows]
     runs-on: ${{ matrix.os == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: GPUI のビルドに要るパッケージ(Linux)
         if: runner.os == 'Linux'
         run: >
@@ -97,7 +97,7 @@ jobs:
         os: [linux, windows]
     runs-on: ${{ matrix.os == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: GPUI のビルドに要るパッケージ(Linux)
         if: runner.os == 'Linux'
         run: >
@@ -125,7 +125,7 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.95
       - uses: Swatinem/rust-cache@v2
         with:
@@ -139,7 +139,7 @@ jobs:
     if: needs.changes.outputs.scripts == 'true'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: PowerShell スクリプトの構文を、Windows PowerShell 5.1 で確かめる(BOM なしの UTF-8 だと、日本語が化けて構文エラーになる)
         shell: powershell
         # run の中身は、BOM なしの一時ファイルとして 5.1 に渡される。日本語を書くと文字化けするので、ASCII だけにする
@@ -166,7 +166,7 @@ jobs:
     if: needs.changes.outputs.installer == 'true'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Inno Setup 6.7.4 を、一時フォルダに展開する
         shell: powershell
         run: packaging/get-inno.ps1 -Dir "$env:RUNNER_TEMP\inno"
@@ -179,7 +179,7 @@ jobs:
     if: needs.changes.outputs.deps == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check bans licenses sources
@@ -192,7 +192,7 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: ${{ github.event_name != 'schedule' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories
