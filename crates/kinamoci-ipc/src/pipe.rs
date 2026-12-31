@@ -69,13 +69,24 @@ pub fn ime_pipe_path() -> std::io::Result<String> {
 }
 
 /// Unix での実行時ディレクトリ(`$XDG_RUNTIME_DIR/kinamoci`、なければ `/tmp/kinamoci-<uid>`)。
+///
+/// macOS では `std::env::temp_dir()` が `$TMPDIR` (`/var/folders/...`) を返し、
+/// InputMethodKit・ターミナル間で異なる場合や Unix ソケットのパス長上限(104 バイト)に近づくため、
+/// 常に `/tmp/kinamoci-<uid>` を使う。
 #[cfg(unix)]
 pub fn runtime_dir() -> std::path::PathBuf {
     if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
         return std::path::PathBuf::from(dir).join("kinamoci");
     }
     let suffix = current_user_tag();
-    std::env::temp_dir().join(format!("kinamoci-{suffix}"))
+    #[cfg(target_os = "macos")]
+    {
+        std::path::PathBuf::from("/tmp").join(format!("kinamoci-{suffix}"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::env::temp_dir().join(format!("kinamoci-{suffix}"))
+    }
 }
 
 #[cfg(unix)]
@@ -83,6 +94,12 @@ fn current_user_tag() -> String {
     use std::os::unix::fs::MetadataExt;
     // Linux では /proc/self の所有者 UID が自分の実効 UID に一致する(外部クレート・unsafe 不要)
     if let Ok(meta) = std::fs::metadata("/proc/self") {
+        return meta.uid().to_string();
+    }
+    // macOS 等(/proc がない環境)では $HOME の所有者 UID を使う(ユーザー名を含めず、geteuid() と一致させる)
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty())
+        && let Ok(meta) = std::fs::metadata(home)
+    {
         return meta.uid().to_string();
     }
     std::env::var("USER")
